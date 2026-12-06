@@ -98,6 +98,8 @@ export class OpticsLab3D {
   private lastExplodeElapsed = -1;
   private explodeOffsets = new WeakMap<THREE.Object3D, THREE.Vector3>();
   private explodeApplied = new WeakMap<THREE.Object3D, THREE.Vector3>();
+  private opticalEphemera = new Set<THREE.Object3D>();
+  private prevVisBeforeExplode = new Map<THREE.Object3D, boolean>();
   private explodeGuideLines!: THREE.LineSegments;
   private explodeGuidePos!: Float32Array;
   private explodeGuideMat!: THREE.LineBasicMaterial;
@@ -238,6 +240,86 @@ export class OpticsLab3D {
     this.buildNewtonsRingsLab();
     this.buildSoapBubbleLab();
     this.buildMicroscopeLab();
+    this.collectOpticalEphemera();
+  }
+
+  /**
+   * 登记全部 9 套实验中的非实体光学元素（光线、激光束、波前、光子/电子粒子、法线虚线、倏逝波光斑等），
+   * 在 3D 爆炸拆解图模式下自动隐藏这些悬浮非实体元素，仅保留精密实体仪器部件与金色 CAD 装配引导线。
+   */
+  private collectOpticalEphemera(): void {
+    const add = (obj: THREE.Object3D | null | undefined) => {
+      if (obj) this.opticalEphemera.add(obj);
+    };
+
+    // 01 牛顿三棱镜：入射束、色散光线、法线、色散扇面
+    add(this.prismIncidentCore);
+    add(this.prismIncidentSheath);
+    add(this.prismEntryNormalLine);
+    add(this.prismExitNormalLine);
+    add(this.prismFanMesh);
+    for (const r of this.prismRays) {
+      add(r.innerMesh);
+      add(r.outerMesh);
+    }
+
+    // 02 杨氏双缝：入射光束、柱面波前、光强分布曲线
+    add(this.dsIncidentCore);
+    add(this.dsIncidentSheath);
+    add(this.dsIntensityLine);
+    for (const w of this.dsWavesA) add(w);
+    for (const w of this.dsWavesB) add(w);
+
+    // 03 光电效应：入射光柱、阴极光斑、光子与光电子束流
+    add(this.peBeamCore);
+    add(this.peCathodeSpotMesh);
+    for (const p of this.pePhotons) add(p.mesh);
+    for (const e of this.peElectrons) {
+      add(e.mesh);
+      add(e.streak);
+    }
+
+    // 04 迈克尔逊干涉仪：四段干涉光束
+    add(this.miSourceBeam);
+    add(this.miArm1Beam);
+    add(this.miArm2Beam);
+    add(this.miDetectBeam);
+
+    // 05 光纤全内反射：入射/出射光束、纤芯折线光束、漏光、界面光斑、倏逝波光晕、光子
+    add(this.fibEntryBeam);
+    add(this.fibExitBeam);
+    for (const seg of this.fibSegments) {
+      add(seg.coreBeam);
+      add(seg.bounceDot);
+      add(seg.leakBeam);
+    }
+    for (const g of this.fibEvanescentGlows) add(g);
+    for (const p of this.fibPhotons) add(p.mesh);
+
+    // 06 红宝石激光器：谐振腔光束、输出激光柱、功率计光斑、光子脉冲与自发辐射粒子
+    add(this.rlCavityBeam);
+    add(this.rlOutputCore);
+    add(this.rlOutputSheath);
+    add(this.rlMeterSpotMesh);
+    for (const p of this.rlCavityPulses) add(p.mesh);
+    for (const d of this.rlSpontaneousDots) add(d.mesh);
+
+    // 07 牛顿环：水平照明光束与向下反射光束
+    add(this.nrSourceBeam);
+    add(this.nrDownBeam);
+
+    // 09 复式显微镜：光路折线、玻片光斑、悬浮中间实像光面
+    add(this.cmRayLines);
+    add(this.cmSlideSpotMesh);
+    add(this.cmInterImageMesh);
+  }
+
+  private restoreEphemeraVisibility(): void {
+    if (this.prevVisBeforeExplode.size === 0) return;
+    for (const [obj, wasVisible] of this.prevVisBeforeExplode.entries()) {
+      obj.visible = wasVisible;
+    }
+    this.prevVisBeforeExplode.clear();
   }
 
   public registerInteractiveTarget(
@@ -3580,7 +3662,8 @@ export class OpticsLab3D {
     params: LabParamValues,
     elapsed: number,
   ) {
-    // 1. Restore any previously applied explosion offset BEFORE physics updates run
+    // 1. Restore any previously hidden optical ephemera & explosion offsets BEFORE physics updates run
+    this.restoreEphemeraVisibility();
     if (this.activeId) {
       this.restoreGroupExplode(this.labGroups.get(this.activeId));
     }
@@ -3659,11 +3742,23 @@ export class OpticsLab3D {
     const activeGroup = this.labGroups.get(experimentId);
     if (eased > 0.002 && activeGroup) {
       this.benchGroup.position.y = -0.78 * eased;
+      const hideEphemera = eased > 0.035;
       let segCount = 0;
       const maxSegs = this.explodeGuidePos.length / 6;
 
+      // 在爆炸拆解图模式下隐藏所有非实体光线/粒子/波前（包括子级嵌套对象）
+      if (hideEphemera) {
+        activeGroup.traverse((obj) => {
+          if (this.opticalEphemera.has(obj) && obj.visible) {
+            this.prevVisBeforeExplode.set(obj, true);
+            obj.visible = false;
+          }
+        });
+      }
+
       for (let i = 0; i < activeGroup.children.length; i++) {
         const child = activeGroup.children[i];
+        if (this.opticalEphemera.has(child)) continue;
         const baseOffset = this.explodeOffsets.get(child);
         const applied = this.explodeApplied.get(child);
         if (!baseOffset || !applied) continue;
@@ -3672,7 +3767,7 @@ export class OpticsLab3D {
         const oy = baseOffset.y * eased;
         const oz = baseOffset.z * eased;
 
-        // Draw subtle golden CAD assembly guide line for real visible components
+        // Draw subtle golden CAD assembly guide line for real visible hardware components only
         if (
           segCount < maxSegs &&
           child.visible &&

@@ -25,11 +25,11 @@ export function IntroCurtain({
     <div className="fixed inset-0 z-40 flex flex-col items-center justify-center px-6 text-center bg-[#020409]/56 transition-opacity duration-700">
       <div className="max-w-2xl space-y-6">
         <p className="text-xs tracking-[0.26em] text-[#F5D38E]/90 font-medium">
-          知乎黑客松 S3 旗舰作品 · 公元前 400 年 — 2023 年 · {scientistCount} 位光学科学家独立星轨
+          公元前 400 年 — 2023 年 · {scientistCount} 位光学科学家独立星轨
         </p>
 
         <h1 className="font-editorial text-4xl sm:text-6xl font-semibold tracking-[0.16em] text-[#FFFDF7] gold-title-glow text-balance">
-          追光 · OpticsAsk
+          追光 · Chasing Light
         </h1>
 
         <div className="mx-auto h-[1px] w-20 bg-[#F5D38E]/60" />

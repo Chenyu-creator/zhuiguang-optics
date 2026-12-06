@@ -133,7 +133,7 @@ export function OpticsLabOverlay({
 
   // Poster export popover state
   const [posterPanelOpen, setPosterPanelOpen] = useState(false);
-  const [posterSignature, setPosterSignature] = useState('追光者 · OpticsAsk');
+  const [posterSignature, setPosterSignature] = useState('追光 · Chasing Light');
 
   // Video recording state
   const [isRecording, setIsRecording] = useState(false);
@@ -252,7 +252,7 @@ export function OpticsLabOverlay({
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = `OpticsAsk-${preset.id}-${Date.now()}.webm`;
+        a.download = `ChasingLight-${preset.id}-${Date.now()}.webm`;
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
@@ -619,7 +619,7 @@ export function OpticsLabOverlay({
                   onChange={(e) => setPosterSignature(e.target.value)}
                   maxLength={32}
                   className="w-full rounded-lg border border-white/16 bg-white/[0.05] px-3 py-2 text-sm text-[#FFFDF7] focus:border-[#F5D38E] focus:outline-none"
-                  placeholder="追光者 · OpticsAsk"
+                  placeholder="追光 · Chasing Light"
                 />
               </div>
 
@@ -633,7 +633,7 @@ export function OpticsLabOverlay({
                 type="button"
                 onClick={() => {
                   setPosterPanelOpen(false);
-                  onExportPoster(posterSignature.trim() || '追光者 · OpticsAsk');
+                  onExportPoster(posterSignature.trim() || '追光 · Chasing Light');
                 }}
                 className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-[#F5D38E] px-4 py-2.5 text-xs font-semibold text-[#060912] hover:bg-[#FCE3AE] transition-all cursor-pointer shadow-[0_0_20px_rgba(245,211,142,0.35)]"
               >

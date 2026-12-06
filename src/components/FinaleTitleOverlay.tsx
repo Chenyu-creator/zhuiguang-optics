@@ -1,4 +1,4 @@
-import { RotateCcw, Compass, FlaskConical, Sparkles } from 'lucide-react';
+import { RotateCcw, Compass, FlaskConical } from 'lucide-react';
 import type { OpticalPhenomenonId } from '../data/opticsScientists';
 
 interface FinaleTitleOverlayProps {
@@ -9,7 +9,7 @@ interface FinaleTitleOverlayProps {
   onReplay: () => void;
   onExploreFree: () => void;
   onOpenLab?: () => void;
-  onOpenAiTutor?: () => void;
+  onOpenCollectorPass?: () => void;
 }
 
 export function FinaleTitleOverlay({
@@ -20,10 +20,10 @@ export function FinaleTitleOverlay({
   onReplay,
   onExploreFree,
   onOpenLab,
-  onOpenAiTutor,
 }: FinaleTitleOverlayProps) {
   if (!visible) return null;
 
+  // 1:33.60 - 1:38.56: Four Optical Frontier Mysteries punching in one-by-one on exact bass kicks (93.60 / 94.84 / 96.08 / 96.92s)!
   if (phenomenon === 'gravitational-lensing') {
     const q1 = localTime >= 0.0;
     const q2 = localTime >= 1.24;
@@ -72,9 +72,10 @@ export function FinaleTitleOverlay({
     );
   }
 
+  // 1:38.56 - 1:49.2: Beat-Locked Grand Rainbow Halo Title (98.56s) -> Epilogue Drop (101.04s) -> Double Climax Surge (105.20s & 106.44s)
   if (phenomenon === 'finale-rainbow-halo') {
     const titleSlam = localTime >= 0.04;
-    const epilogueReveal = localTime >= 2.48;
+    const epilogueReveal = localTime >= 2.48; // Exact 101.04s HUGE HIT
     const isClimaxSurge =
       (localTime >= 6.64 && localTime <= 7.2) || (localTime >= 7.88 && localTime <= 8.5);
 
@@ -86,15 +87,16 @@ export function FinaleTitleOverlay({
           }`}
         >
           <h2
-            className={`font-editorial text-4xl sm:text-6xl md:text-7xl font-semibold tracking-[0.22em] text-[#FFFDF7] transition-all duration-300 ${
+            className={`font-editorial text-4xl sm:text-6xl md:text-7xl font-semibold tracking-[0.18em] text-[#FFFDF7] transition-all duration-300 ${
               isClimaxSurge
                 ? 'scale-[1.035] [text-shadow:0_4px_24px_rgba(2,4,9,0.98),0_0_32px_rgba(245,211,142,0.78)]'
                 : 'scale-100 [text-shadow:0_4px_24px_rgba(2,4,9,0.98),0_0_18px_rgba(245,211,142,0.38)]'
             }`}
           >
-            追光
+            光学群星闪耀时
           </h2>
 
+          {/* Slender golden rule expanding cleanly on the 101.04s epilogue drop */}
           <div
             aria-hidden="true"
             className={`mt-5 h-[1px] bg-gradient-to-r from-transparent via-[#F5D38E] to-transparent transition-all duration-500 ease-out ${
@@ -137,16 +139,6 @@ export function FinaleTitleOverlay({
               >
                 <FlaskConical className="w-4 h-4 text-[#F5D38E]" />
                 <span>进入 3D 光学实验台</span>
-              </button>
-            )}
-            {onOpenAiTutor && (
-              <button
-                type="button"
-                onClick={onOpenAiTutor}
-                className="inline-flex items-center gap-2 rounded-lg border border-[#38BDF8]/65 bg-[#071525]/92 px-5 py-2.5 text-xs sm:text-sm font-semibold text-[#E0F2FE] hover:bg-[#38BDF8]/20 transition-colors cursor-pointer whitespace-nowrap shadow-[0_6px_22px_rgba(2,4,9,0.75)]"
-              >
-                <Sparkles className="w-4 h-4 text-[#38BDF8]" />
-                <span>开启 AI 追光探索</span>
               </button>
             )}
           </div>

@@ -443,9 +443,9 @@ export async function fetchZhihuOpticsInsights(params: {
     return baseFallback;
   }
 
-  const searchQuery = params.scientistName
-    ? `${params.scientistName} ${params.topic} 光学`
-    : `${params.topic} 光学 物理 原理`;
+  // 聚焦具体物理现象关键词，避免被科学家姓名斜杠稀释相关性
+  const cleanTopic = params.topic.replace(/[·/｜|]/g, ' ').trim();
+  const searchQuery = `${cleanTopic} 物理 原理`;
 
   const [searchRes, zhidaRes] = await Promise.all([
     searchCombinedZhihuAndGlobal(searchQuery),

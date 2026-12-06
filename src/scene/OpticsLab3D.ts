@@ -7,7 +7,6 @@ import {
   type LabExperimentId,
   type LabParamValues,
 } from '../data/opticsLabPresets';
-import { OpticsLabExtra3D } from './OpticsLabExtra3D';
 
 const DEG_TO_RAD = Math.PI / 180;
 const _vA = new THREE.Vector3();
@@ -55,20 +54,32 @@ const PRISM_SEVEN_SPECTRUM: { wavelength: number; hex: string }[] = [
   { wavelength: 415, hex: '#7C3AED' }, // 幽紫
 ];
 
+export interface LabInteractiveTarget {
+  targetId: string;
+  expId: LabExperimentId;
+  label: string;
+  subtitle: string;
+  paramKeys: string[];
+  mesh: THREE.Object3D;
+}
+
+export interface LabPartData {
+  partId: string;
+  targetId: string;
+  experimentId: LabExperimentId;
+  expId: LabExperimentId;
+  label: string;
+  hint: string;
+  subtitle: string;
+  paramKeys: string[];
+}
+
 /**
  * Zeiss-Darkroom Precision 3D Interactive Optics Lab Engine.
  * Houses 6 physically rigorous, low-glare optical bench instruments with zero specular whiteout,
  * calibrated NormalBlending spectral rays, accurate two-interface Snell raytracing,
  * and compact footprints designed to sit cleanly inside the left 65% desktop viewport.
  */
-export interface LabInteractivePart {
-  partId: string;
-  experimentId: LabExperimentId;
-  label: string;
-  hint: string;
-  paramKeys: string[];
-}
-
 export class OpticsLab3D {
   public readonly root = new THREE.Group();
 
@@ -76,14 +87,10 @@ export class OpticsLab3D {
   private breadboardTex: THREE.CanvasTexture | null = null;
   private labGroups = new Map<LabExperimentId, THREE.Group>();
   private activeId: LabExperimentId | null = null;
-  private hitMeshesByExp = new Map<LabExperimentId, THREE.Mesh[]>();
-  private hitMeshByPartId = new Map<string, THREE.Mesh>();
-  private hoveredPartId: string | null = null;
-  private hoverHaloMesh!: THREE.LineSegments;
-  private hoverHaloMat!: THREE.LineBasicMaterial;
-  private dsScreenHitMesh: THREE.Mesh | null = null;
-  private miMirrorHitMesh: THREE.Mesh | null = null;
-  private extraLabs!: OpticsLabExtra3D;
+
+  // Interactive targets for direct Raycaster click-to-tune
+  private interactiveTargets: LabInteractiveTarget[] = [];
+  private hoverReticleBox!: THREE.LineSegments;
 
   // --- Lab 1: Newton Prism Dispersion ---
   private prismIncidentCore!: THREE.Mesh;
@@ -114,11 +121,13 @@ export class OpticsLab3D {
 
   // --- Lab 3: Einstein Photoelectric Effect ---
   private peCathodeMat!: THREE.MeshStandardMaterial;
+  private peCathodeSpotMesh!: THREE.Mesh;
   private peBeamCore!: THREE.Mesh;
   private pePhotons: { mesh: THREE.Mesh; phase: number; laneY: number; laneZ: number }[] = [];
   private peElectrons: PhotoElectron[] = [];
   private peAnodeRingMat!: THREE.MeshStandardMaterial;
   private peMeterNeedle!: THREE.Mesh;
+  private peVoltageKnob!: THREE.Mesh;
 
   // --- Lab 4: Michelson Interferometer ---
   private miSourceBeam!: THREE.Mesh;
@@ -126,13 +135,16 @@ export class OpticsLab3D {
   private miArm2Beam!: THREE.Mesh;
   private miDetectBeam!: THREE.Mesh;
   private miMovableMirrorGroup!: THREE.Group;
+  private miMicrometerDrum!: THREE.Mesh;
   private miScreenMat!: THREE.ShaderMaterial;
 
   // --- Lab 5: Optical Fiber Total Internal Reflection ---
   private fibCoreMat!: THREE.MeshStandardMaterial;
+  private fibLauncherGroup!: THREE.Group;
   private fibEntryBeam!: THREE.Mesh;
   private fibExitBeam!: THREE.Mesh;
   private fibSegments: FiberSegmentPair[] = [];
+  private fibEvanescentGlows: THREE.Mesh[] = [];
   private fibPhotons: { mesh: THREE.Mesh; phase: number }[] = [];
   private fibPathPts: THREE.Vector3[] = [];
   private fibActiveSegCount = 0;
@@ -149,11 +161,46 @@ export class OpticsLab3D {
   private rlCavityPulses: { mesh: THREE.Mesh; phase: number }[] = [];
   private rlSpontaneousDots: { mesh: THREE.Mesh; phase: number; x: number; y: number; z: number }[] = [];
 
+  // --- Lab 7: Newton's Rings Interference ---
+  private nrLensGroup!: THREE.Group;
+  private nrSourceBeam!: THREE.Mesh;
+  private nrDownBeam!: THREE.Mesh;
+  private nrContactRingsMat!: THREE.ShaderMaterial;
+  private nrScreenMat!: THREE.ShaderMaterial;
+
+  // --- Lab 8: Soap Bubble Thin-Film Interference ---
+  private sbBubbleMesh!: THREE.Mesh;
+  private sbBubbleMat!: THREE.ShaderMaterial;
+
+  // --- Lab 9: Compound Microscope Imaging & Abbe Limit ---
+  private cmStageGroup!: THREE.Group;
+  private cmSlideSpotMesh!: THREE.Mesh;
+  private cmInterImageMesh!: THREE.Mesh;
+  private cmScreenMesh!: THREE.Mesh;
+  private cmScreenCanvas!: HTMLCanvasElement;
+  private cmScreenCtx!: CanvasRenderingContext2D;
+  private cmScreenTex!: THREE.CanvasTexture;
+  private cmRayLines!: THREE.LineSegments;
+  private cmRayGeo!: THREE.BufferGeometry;
+
   constructor(_sharedFlareTex?: THREE.CanvasTexture) {
     this.root.visible = false;
 
     this.benchGroup = this.buildOpticalBench();
     this.root.add(this.benchGroup);
+
+    // Precise golden wireframe hover reticle framing the hovered optical component
+    const reticleGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1));
+    const reticleMat = new THREE.LineBasicMaterial({
+      color: 0xF5D38E,
+      transparent: true,
+      opacity: 0.88,
+      depthWrite: false,
+    });
+    this.hoverReticleBox = new THREE.LineSegments(reticleGeo, reticleMat);
+    this.hoverReticleBox.visible = false;
+    this.hoverReticleBox.renderOrder = 999;
+    this.root.add(this.hoverReticleBox);
 
     this.buildNewtonPrismLab();
     this.buildDoubleSlitLab();
@@ -161,347 +208,123 @@ export class OpticsLab3D {
     this.buildMichelsonLab();
     this.buildFiberOpticLab();
     this.buildRubyLaserLab();
-    this.extraLabs = new OpticsLabExtra3D();
-    this.extraLabs.groups.forEach((group, id) => {
-      this.registerLab(id, group);
-    });
-    this.buildInteractivePartZones();
+    this.buildNewtonsRingsLab();
+    this.buildSoapBubbleLab();
+    this.buildMicroscopeLab();
   }
 
-  /** 注册 6 组 3D 光学实验台的可点击交互器件包围盒与金色瞄准线框 */
-  private buildInteractivePartZones() {
-    const haloGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1));
-    this.hoverHaloMat = new THREE.LineBasicMaterial({
-      color: 0xf5d38e,
-      transparent: true,
-      opacity: 0.85,
-      depthTest: false,
-    });
-    this.hoverHaloMesh = new THREE.LineSegments(haloGeo, this.hoverHaloMat);
-    this.hoverHaloMesh.visible = false;
-    this.hoverHaloMesh.renderOrder = 20;
-    this.root.add(this.hoverHaloMesh);
-
-    const addZone = (
-      part: LabInteractivePart,
-      pos: [number, number, number],
-      size: [number, number, number],
-    ): THREE.Mesh | null => {
-      const group = this.labGroups.get(part.experimentId);
-      if (!group) return null;
-      const geo = new THREE.BoxGeometry(size[0], size[1], size[2]);
-      const mat = new THREE.MeshBasicMaterial({
-        transparent: true,
-        opacity: 0,
-        depthWrite: false,
-      });
-      const mesh = new THREE.Mesh(geo, mat);
-      mesh.position.set(pos[0], pos[1], pos[2]);
-      mesh.userData.labPart = part;
-      mesh.userData.boxSize = size;
-      group.add(mesh);
-
-      const list = this.hitMeshesByExp.get(part.experimentId) ?? [];
-      list.push(mesh);
-      this.hitMeshesByExp.set(part.experimentId, list);
-      this.hitMeshByPartId.set(part.partId, mesh);
-      return mesh;
+  public registerInteractiveTarget(
+    targetId: string,
+    expId: LabExperimentId,
+    label: string,
+    subtitle: string,
+    paramKeys: string[],
+    mesh: THREE.Object3D,
+    group: THREE.Group,
+  ) {
+    const labPart: LabPartData = {
+      partId: targetId,
+      targetId,
+      experimentId: expId,
+      expId,
+      label,
+      hint: subtitle,
+      subtitle,
+      paramKeys,
     };
-
-    // 01 牛顿三棱镜色散
-    addZone(
-      {
-        partId: 'prism-emitter',
-        experimentId: 'newton-prism',
-        label: '白光准直入射光源',
-        hint: '调节入射角 θ₁，改变光线进入三棱镜角度',
-        paramKeys: ['incidentAngle'],
-      },
-      [-6.8, -0.4, 0],
-      [3.4, 2.8, 2.6],
-    );
-    addZone(
-      {
-        partId: 'prism-glass',
-        experimentId: 'newton-prism',
-        label: '等边火石玻璃三棱镜',
-        hint: '调节基础折射率 n₀ 与色散强度 Δn',
-        paramKeys: ['refractiveIndex', 'dispersion'],
-      },
-      [-1.1, 0.1, 0],
-      [3.8, 3.8, 3.2],
-    );
-
-    // 02 杨氏双缝干涉
-    addZone(
-      {
-        partId: 'ds-emitter',
-        experimentId: 'double-slit',
-        label: '单色相干激光光源',
-        hint: '调节入射光波长 λ，切换激光色彩与条纹间距',
-        paramKeys: ['wavelength'],
-      },
-      [-7.8, 0, 0],
-      [2.6, 2.2, 2.2],
-    );
-    addZone(
-      {
-        partId: 'ds-slit-plate',
-        experimentId: 'double-slit',
-        label: '双狭缝金属遮板',
-        hint: '调节双缝间距 d，实时改变干涉条纹疏密',
-        paramKeys: ['slitSeparation'],
-      },
-      [-3.4, 0, 0],
-      [1.4, 5.4, 3.4],
-    );
-    this.dsScreenHitMesh = addZone(
-      {
-        partId: 'ds-screen',
-        experimentId: 'double-slit',
-        label: '干涉条纹观察屏',
-        hint: '调节缝屏距离 L，拉远或拉近观察屏',
-        paramKeys: ['screenDistance'],
-      },
-      [4.5, 0, 0],
-      [1.8, 5.4, 4.4],
-    );
-
-    // 03 爱因斯坦光电效应
-    addZone(
-      {
-        partId: 'pe-light',
-        experimentId: 'einstein-photoelectric',
-        label: '紫外/可见入射光束',
-        hint: '调节入射光波长 λ 与入射光强 I，验证截止频率',
-        paramKeys: ['wavelength', 'intensity'],
-      },
-      [-1.5, 2.6, 0],
-      [4.8, 2.6, 2.6],
-    );
-    addZone(
-      {
-        partId: 'pe-cathode',
-        experimentId: 'einstein-photoelectric',
-        label: '金属阴极光电靶板',
-        hint: '切换铯/钠/锌/铂靶材与金属逸出功 W₀',
-        paramKeys: ['workFunction'],
-      },
-      [-4.1, 0, 0],
-      [2.4, 3.4, 3.2],
-    );
-
-    // 04 迈克尔逊干涉仪
-    addZone(
-      {
-        partId: 'mi-laser',
-        experimentId: 'michelson-interferometer',
-        label: '单色相干光源',
-        hint: '调节光源波长 λ，改变等倾干涉环颜色与灵敏度',
-        paramKeys: ['wavelength'],
-      },
-      [-7.2, 0, 0],
-      [2.8, 2.4, 2.4],
-    );
-    this.miMirrorHitMesh = addZone(
-      {
-        partId: 'mi-movable-mirror',
-        experimentId: 'michelson-interferometer',
-        label: '精密微调动镜 M₂',
-        hint: '调节动镜微位移 Δd，观察屏心等倾环吞吐',
-        paramKeys: ['mirrorShift'],
-      },
-      [5.1, 0, 0],
-      [2.6, 3.4, 3.4],
-    );
-
-    // 05 光纤全内反射
-    addZone(
-      {
-        partId: 'fib-entry',
-        experimentId: 'fiber-optic',
-        label: '端面耦合入射光束',
-        hint: '调节空气端面入射角 θin，测试全内反射与漏光临界点',
-        paramKeys: ['entryAngle'],
-      },
-      [-7.0, 0.2, 0],
-      [3.4, 3.4, 2.6],
-    );
-    addZone(
-      {
-        partId: 'fib-core',
-        experimentId: 'fiber-optic',
-        label: '石英纤芯与低折射包层',
-        hint: '调节纤芯折射率 n₁ 与包层折射率 n₂，改变数值孔径 NA',
-        paramKeys: ['coreIndex', 'claddingIndex'],
-      },
-      [0, 0, 0],
-      [8.2, 2.6, 2.6],
-    );
-
-    // 06 红宝石激光谐振腔
-    addZone(
-      {
-        partId: 'rl-rod-pump',
-        experimentId: 'ruby-laser',
-        label: '红宝石晶体棒与螺旋氙灯',
-        hint: '调节泵浦能量 P 与增益介质波长（694/633/532 nm）',
-        paramKeys: ['pumpPower', 'wavelength'],
-      },
-      [-2.8, 0, 0],
-      [5.8, 3.2, 3.2],
-    );
-    addZone(
-      {
-        partId: 'rl-output-mirror',
-        experimentId: 'ruby-laser',
-        label: '半透半反输出耦合镜',
-        hint: '调节输出镜反射率 R，观察腔内增益与外部输出功率博弈',
-        paramKeys: ['reflectivity'],
-      },
-      [1.4, 0, 0],
-      [1.8, 3.4, 3.4],
-    );
-
-    // 07 马吕斯偏振与法拉第磁光旋光
-    addZone(
-      {
-        partId: 'pol-laser',
-        experimentId: 'malus-polarization',
-        label: '偏振激光光源',
-        hint: '调节入射偏振光波长 λ',
-        paramKeys: ['wavelength'],
-      },
-      [-6.8, 0, 0],
-      [2.8, 2.4, 2.4],
-    );
-    addZone(
-      {
-        partId: 'pol-faraday-coil',
-        experimentId: 'malus-polarization',
-        label: '法拉第磁光电磁铁线圈',
-        hint: '调节轴向磁场强度 B，实时扭转光偏振面',
-        paramKeys: ['magneticField'],
-      },
-      [-0.4, 0, 0],
-      [3.6, 2.6, 2.6],
-    );
-    addZone(
-      {
-        partId: 'pol-analyzer',
-        experimentId: 'malus-polarization',
-        label: '可旋转 3D 检偏器',
-        hint: '旋转检偏器转角 θ，验证 cos²θ 偏振消光',
-        paramKeys: ['analyzerAngle'],
-      },
-      [3.2, 0, 0],
-      [1.8, 3.6, 3.6],
-    );
-
-    // 08 玻尔原子能级跃迁与黑体光谱
-    addZone(
-      {
-        partId: 'bohr-outer-orbit',
-        experimentId: 'bohr-quantum',
-        label: '3D 量子驻波电子轨道',
-        hint: '切换电子跃迁始态 n₂ 与终态 n₁，改变驻波波腹与发射波长',
-        paramKeys: ['upperLevel', 'lowerLevel'],
-      },
-      [0, 0, 0],
-      [7.6, 5.2, 5.6],
-    );
-    addZone(
-      {
-        partId: 'bohr-spectrum-screen',
-        experimentId: 'bohr-quantum',
-        label: '全息黑体连续光谱带',
-        hint: '调节黑体参考温度 T，改变恒星核色温与维恩峰值',
-        paramKeys: ['temperature'],
-      },
-      [0, -2.85, 2.2],
-      [11.0, 2.0, 1.4],
-    );
-
-    // 09 单光束激光光镊与阿秒脉冲
-    addZone(
-      {
-        partId: 'tw-objective',
-        experimentId: 'optical-tweezers',
-        label: '高 NA 聚焦物镜与激光阱',
-        hint: '调节捕获激光功率 P，控制微粒光学梯度力稳定性',
-        paramKeys: ['laserPower'],
-      },
-      [0, 3.2, 0],
-      [3.4, 2.4, 3.4],
-    );
-    addZone(
-      {
-        partId: 'tw-particle',
-        experimentId: 'optical-tweezers',
-        label: '悬浮捕获介电微球',
-        hint: '调节光阱焦点横向位置 x，非接触拖拽微粒',
-        paramKeys: ['trapOffset'],
-      },
-      [0, 0, 0],
-      [3.2, 2.6, 3.2],
-    );
-    addZone(
-      {
-        partId: 'tw-atto-wave',
-        experimentId: 'optical-tweezers',
-        label: '阿秒超快光脉冲包络',
-        hint: '调节脉冲宽度 τ（100~900 as），观察时频测不准压缩',
-        paramKeys: ['pulseDuration'],
-      },
-      [0, -2.2, 2.4],
-      [9.0, 2.4, 1.8],
-    );
-
-    // 10 墨子小孔 / 沈括凹镜 / 透镜几何成像
-    addZone(
-      {
-        partId: 'geo-object',
-        experimentId: 'geometric-lens',
-        label: '光学导轨发光物体',
-        hint: '调节物距 u，跨越焦距观察倒立实像与正立虚像翻转',
-        paramKeys: ['objectDistance'],
-      },
-      [-4.0, 0.8, 0],
-      [3.8, 3.6, 2.6],
-    );
-    addZone(
-      {
-        partId: 'geo-lens',
-        experimentId: 'geometric-lens',
-        label: '晶体凸透镜与可变光阑',
-        hint: '调节透镜焦距 f 与光阑孔径 D',
-        paramKeys: ['focalLength', 'aperture'],
-      },
-      [0, 0, 0],
-      [2.2, 4.8, 4.8],
-    );
+    mesh.userData = {
+      ...mesh.userData,
+      isLabTarget: true,
+      targetId,
+      expId,
+      label,
+      subtitle,
+      paramKeys,
+      labPart,
+    };
+    group.add(mesh);
+    this.interactiveTargets.push({
+      targetId,
+      expId,
+      label,
+      subtitle,
+      paramKeys,
+      mesh,
+    });
   }
 
+  private createHitProxy(
+    group: THREE.Group,
+    targetId: string,
+    expId: LabExperimentId,
+    label: string,
+    subtitle: string,
+    paramKeys: string[],
+    size: [number, number, number],
+    pos: [number, number, number],
+  ): THREE.Mesh {
+    const geo = new THREE.BoxGeometry(...size);
+    const mat = new THREE.MeshBasicMaterial({
+      transparent: true,
+      opacity: 0.0,
+      depthWrite: false,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(...pos);
+    mesh.userData = {
+      size,
+      pos,
+    };
+    this.registerInteractiveTarget(targetId, expId, label, subtitle, paramKeys, mesh, group);
+    return mesh;
+  }
+
+  public getInteractiveTargetsFor(expId: LabExperimentId): LabInteractiveTarget[] {
+    return this.interactiveTargets.filter((t) => t.expId === expId);
+  }
+
+  /** Returns all interactive component hit proxies for the currently active lab */
   public getActiveHitMeshes(): THREE.Mesh[] {
-    if (!this.activeId || !this.root.visible) return [];
-    return this.hitMeshesByExp.get(this.activeId) ?? [];
+    if (!this.activeId) return [];
+    return this.interactiveTargets
+      .filter((t) => t.expId === this.activeId)
+      .map((t) => t.mesh as THREE.Mesh);
   }
 
-  public setHoveredPart(partId: string | null) {
-    this.hoveredPartId = partId;
-    if (!partId) {
-      this.hoverHaloMesh.visible = false;
+  /** Backward-compatible alias */
+  public getInteractiveHitMeshes(): THREE.Object3D[] {
+    return this.getActiveHitMeshes();
+  }
+
+  /**
+   * Snaps the champagne-gold wireframe reticle cleanly around the hovered optical component
+   */
+  public setHoveredPart(partId: string | null): void {
+    if (!partId || !this.activeId) {
+      this.hoverReticleBox.visible = false;
       return;
     }
-    const mesh = this.hitMeshByPartId.get(partId);
-    if (!mesh) {
-      this.hoverHaloMesh.visible = false;
+    const target = this.interactiveTargets.find(
+      (t) => t.expId === this.activeId && t.targetId === partId,
+    );
+    if (!target || !target.mesh.visible) {
+      this.hoverReticleBox.visible = false;
       return;
     }
-    const size = (mesh.userData.boxSize as [number, number, number]) || [2, 2, 2];
-    this.hoverHaloMesh.position.copy(mesh.position);
-    this.hoverHaloMesh.scale.set(size[0] * 1.04, size[1] * 1.04, size[2] * 1.04);
-    this.hoverHaloMesh.visible = true;
+
+    const mesh = target.mesh;
+    mesh.updateWorldMatrix(true, false);
+    const worldPos = new THREE.Vector3();
+    mesh.getWorldPosition(worldPos);
+
+    const size = (mesh.userData.size as [number, number, number]) || [1.5, 1.5, 1.5];
+    this.hoverReticleBox.position.copy(worldPos);
+    this.hoverReticleBox.scale.set(
+      size[0] * 1.05 + 0.1,
+      size[1] * 1.05 + 0.1,
+      size[2] * 1.05 + 0.1,
+    );
+    this.hoverReticleBox.visible = true;
   }
 
   private registerLab(id: LabExperimentId, group: THREE.Group) {
@@ -511,7 +334,13 @@ export class OpticsLab3D {
   }
 
   /** Aligns a unit-height (length=1 along +Y) cylinder mesh cleanly from point A to point B */
-  private positionBeamBetween(mesh: THREE.Mesh, a: THREE.Vector3, b: THREE.Vector3, radius: number) {
+  private positionBeamBetween(
+    mesh: THREE.Mesh | undefined | null,
+    a: THREE.Vector3,
+    b: THREE.Vector3,
+    radius: number,
+  ) {
+    if (!mesh) return;
     _vDir.subVectors(b, a);
     const len = _vDir.length();
     if (len < 0.0001) {
@@ -937,9 +766,13 @@ export class OpticsLab3D {
     const frostedFace = new THREE.Mesh(new THREE.PlaneGeometry(3.5, 6.4), this.prismScreenMat);
     frostedFace.rotation.y = -Math.PI / 2;
     frostedFace.position.set(0.01, 0, 0);
-    screenGroup.add(frostedFace);
-
     g.add(screenGroup);
+
+    // Hit proxies for direct-tune raycasting
+    this.createHitProxy(g, 'prism', 'newton-prism', '等边色散三棱镜', '折射率与高阶色散', ['refractiveIndex', 'dispersion'], [4.2, 4.5, 4.2], [-1.7, 0, 0]);
+    this.createHitProxy(g, 'light-source', 'newton-prism', '白光准直光束源', '入射角调节', ['incidentAngle'], [3.2, 3.2, 3.2], [-7.5, 1.5, 0]);
+    this.createHitProxy(g, 'spectral-screen', 'newton-prism', '光谱接收标尺屏', '色散张角与偏向观察', ['incidentAngle', 'dispersion'], [2.6, 6.8, 4.0], [7.1, -0.5, 0]);
+
     this.registerLab('newton-prism', g);
   }
 
@@ -1231,9 +1064,13 @@ export class OpticsLab3D {
         opacity: 0.52,
       }),
     );
-    this.dsScreenGroup.add(this.dsIntensityLine);
-
     g.add(this.dsScreenGroup);
+
+    // Hit proxies for direct-tune raycasting
+    this.createHitProxy(g, 'laser-source', 'double-slit', '单色相干激光器', '波长与光谱颜色', ['wavelength'], [3.2, 3.2, 3.2], [-7.5, 0, 0]);
+    this.createHitProxy(g, 'double-slit-plate', 'double-slit', '微米双缝光阑', '双缝间距与缝宽', ['slitSeparation', 'slitWidth'], [2.5, 5.0, 4.0], [-2.5, 0, 0]);
+    this.createHitProxy(g, 'interf-screen', 'double-slit', '干涉条纹接收屏', '屏幕距离与条纹间距', ['screenDistance'], [2.6, 6.5, 4.0], [7.1, -0.5, 0]);
+
     this.registerLab('double-slit', g);
   }
 
@@ -1318,114 +1155,231 @@ export class OpticsLab3D {
   }
 
   // ============================================================================
-  // LAB 3: EINSTEIN PHOTOELECTRIC EFFECT (Ultra-Clear Tube + Brushed Metal + Micro-Ammeter)
+  // LAB 3: EINSTEIN PHOTOELECTRIC EFFECT (Precision Quartz Phototube + Circuit Rig)
   // ============================================================================
   private buildPhotoelectricLab() {
     const g = new THREE.Group();
     const mountMat = this.makeAnodizedBlackMaterial();
     const brassMat = this.makeSatinBrassMaterial();
 
-    // Ultra-clear low-glare quartz vacuum chamber (compact x in [-5.8, +5.8])
-    const tubeGeo = new THREE.CylinderGeometry(2.85, 2.85, 11.4, 40, 1, true);
-    const tube = new THREE.Mesh(tubeGeo, this.makeOpticalGlassMaterial('#92BBE8', 0.11));
+    // High-purity ceramic insulator material
+    const ceramicMat = new THREE.MeshStandardMaterial({
+      color: '#E8ECF0',
+      roughness: 0.65,
+      metalness: 0.08,
+      envMapIntensity: 0.5,
+    });
+
+    // 1. Borosilicate / Quartz bulbous vacuum phototube
+    // Main cylindrical body (x in [-4.6, +4.0], radius 2.45)
+    const tubeGeo = new THREE.CylinderGeometry(2.45, 2.45, 8.8, 40, 1, true);
+    const tube = new THREE.Mesh(tubeGeo, this.makeOpticalGlassMaterial('#98C0EC', 0.12));
     tube.rotation.z = Math.PI / 2;
+    tube.position.set(-0.3, 0, 0);
     tube.renderOrder = 4;
     g.add(tube);
 
-    // Subtle optical silhouette rings around glass tube (clean contour without white patches)
-    const rimMat = new THREE.MeshBasicMaterial({
-      color: '#B6D6F8',
-      transparent: true,
-      opacity: 0.38,
-    });
-    for (const xRing of [-5.65, 0, 5.65]) {
-      const rim = new THREE.Mesh(new THREE.TorusGeometry(2.86, 0.025, 10, 48), rimMat);
-      rim.rotation.y = Math.PI / 2;
-      rim.position.set(xRing, 0, 0);
-      g.add(rim);
-    }
+    // Evacuation pinch / sealed flame tip at right end (+4.15, 0.5, 0)
+    const pinchGeo = new THREE.ConeGeometry(0.32, 1.1, 16);
+    const pinch = new THREE.Mesh(pinchGeo, this.makeOpticalGlassMaterial('#98C0EC', 0.18));
+    pinch.rotation.z = -Math.PI / 2;
+    pinch.position.set(4.6, 0.45, 0);
+    pinch.renderOrder = 4;
+    g.add(pinch);
 
-    // Precision dark-metal vacuum flanges & bench cradles
+    // Lateral Quartz UV entrance window ring on front-top (x = -2.2, y = 2.1, z = 1.1)
+    const winGeo = new THREE.TorusGeometry(0.92, 0.08, 12, 36);
+    const winFrame = new THREE.Mesh(winGeo, brassMat);
+    winFrame.position.set(-2.2, 2.1, 1.1);
+    winFrame.rotation.x = 0.55;
+    winFrame.rotation.y = -0.35;
+    g.add(winFrame);
+
+    // Chrome vacuum sealing flanges on both ends of phototube
     for (const side of [-1, 1]) {
-      const cap = new THREE.Mesh(new THREE.CylinderGeometry(2.94, 2.94, 0.34, 36), mountMat);
-      cap.rotation.z = Math.PI / 2;
-      cap.position.set(side * 5.78, 0, 0);
-      g.add(cap);
+      const flangeX = side === -1 ? -4.75 : 4.15;
+      const flange = new THREE.Mesh(new THREE.CylinderGeometry(2.55, 2.55, 0.32, 36), mountMat);
+      flange.rotation.z = Math.PI / 2;
+      flange.position.set(flangeX, 0, 0);
+      g.add(flange);
 
-      const brassCollar = new THREE.Mesh(new THREE.TorusGeometry(2.94, 0.055, 12, 48), brassMat);
-      brassCollar.rotation.y = Math.PI / 2;
-      brassCollar.position.set(side * 5.62, 0, 0);
-      g.add(brassCollar);
+      const brassRing = new THREE.Mesh(new THREE.TorusGeometry(2.55, 0.05, 12, 48), brassMat);
+      brassRing.rotation.y = Math.PI / 2;
+      brassRing.position.set(flangeX - side * 0.12, 0, 0);
+      g.add(brassRing);
 
-      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.4, 1.45, 16), mountMat);
-      post.position.set(side * 4.2, -3.45, 0);
-      g.add(post);
+      // Sturdy Thorlabs mounting post to breadboard
+      const standPost = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.38, 1.7, 16), mountMat);
+      standPost.position.set(side === -1 ? -3.8 : 3.2, -3.3, 0);
+      g.add(standPost);
     }
 
-    // Compact decorative precision micro-ammeter mounted cleanly on front bench base
-    const meterGroup = new THREE.Group();
-    meterGroup.position.set(0, -3.55, 2.75);
-    meterGroup.rotation.x = -0.35;
-    const meterBox = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.15, 0.42), mountMat);
-    const meterBezel = new THREE.LineSegments(
-      new THREE.EdgesGeometry(new THREE.BoxGeometry(2.22, 1.17, 0.44)),
-      new THREE.LineBasicMaterial({ color: '#C7A76A', transparent: true, opacity: 0.45 }),
+    // 2. Concave / curved alkali photocathode target plate
+    this.peCathodeMat = new THREE.MeshStandardMaterial({
+      color: '#E2E8F0',
+      roughness: 0.28,
+      metalness: 0.82,
+      side: THREE.DoubleSide,
+    });
+    // Curved parabolic/cylindrical concave sheet (radius 2.0, arc 120°)
+    const cathodeGeo = new THREE.CylinderGeometry(2.0, 2.0, 2.5, 32, 1, true, Math.PI * 0.65, Math.PI * 0.7);
+    const cathodeMesh = new THREE.Mesh(cathodeGeo, this.peCathodeMat);
+    cathodeMesh.rotation.z = Math.PI / 2;
+    cathodeMesh.rotation.y = -Math.PI / 2;
+    cathodeMesh.position.set(-3.1, 0, 0);
+    g.add(cathodeMesh);
+
+    // Glazed ceramic insulator bushing and lower electrode feedthrough post
+    const ceramicCathode = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.42, 0.9, 16), ceramicMat);
+    ceramicCathode.position.set(-3.1, -1.8, 0);
+    const feedthroughCathode = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 1.2, 16), brassMat);
+    feedthroughCathode.position.set(-3.1, -2.6, 0);
+    g.add(ceramicCathode, feedthroughCathode);
+
+    // Soft beam spot on the cathode surface
+    const spotGeo = new THREE.CircleGeometry(0.48, 24);
+    const spotMat = new THREE.MeshBasicMaterial({
+      color: '#818CF8',
+      transparent: true,
+      opacity: 0.55,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    this.peCathodeSpotMesh = new THREE.Mesh(spotGeo, spotMat);
+    this.peCathodeSpotMesh.rotation.y = Math.PI / 2;
+    this.peCathodeSpotMesh.position.set(-3.05, 0.1, 0.05);
+    g.add(this.peCathodeSpotMesh);
+
+    // 3. Fine collecting anode ring & lower ceramic insulator
+    this.peAnodeRingMat = new THREE.MeshStandardMaterial({
+      color: '#D8B675',
+      roughness: 0.32,
+      metalness: 0.82,
+      emissive: '#0E3A52',
+      emissiveIntensity: 0.0,
+    });
+    const anodeRing = new THREE.Mesh(new THREE.TorusGeometry(1.25, 0.075, 12, 40), this.peAnodeRingMat);
+    anodeRing.rotation.y = Math.PI / 2;
+    anodeRing.position.set(2.4, 0, 0);
+    const ceramicAnode = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.36, 0.85, 16), ceramicMat);
+    ceramicAnode.position.set(2.4, -1.8, 0);
+    const feedthroughAnode = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 1.2, 16), brassMat);
+    feedthroughAnode.position.set(2.4, -2.6, 0);
+    g.add(anodeRing, ceramicAnode, feedthroughAnode);
+
+    // 4. Precision 3D DC Voltage Source & Micro-Ammeter Instrument Box on bench
+    const instGroup = new THREE.Group();
+    instGroup.position.set(0, -3.45, 2.9);
+    instGroup.rotation.x = -0.32;
+
+    const chassis = new THREE.Mesh(new THREE.BoxGeometry(4.4, 1.45, 1.25), mountMat);
+    const chassisBezel = new THREE.LineSegments(
+      new THREE.EdgesGeometry(new THREE.BoxGeometry(4.42, 1.47, 1.27)),
+      new THREE.LineBasicMaterial({ color: '#D8B675', transparent: true, opacity: 0.45 }),
     );
-    const meterDial = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.9, 0.85),
-      new THREE.MeshBasicMaterial({ color: '#090E18' }),
+    instGroup.add(chassis, chassisBezel);
+
+    // Voltage Source Section (Left side: x = -1.25)
+    const knobGeo = new THREE.CylinderGeometry(0.36, 0.36, 0.32, 24);
+    knobGeo.rotateX(Math.PI / 2);
+    this.peVoltageKnob = new THREE.Mesh(knobGeo, brassMat);
+    this.peVoltageKnob.position.set(-1.25, -0.05, 0.65);
+    const knobIndex = new THREE.Mesh(
+      new THREE.BoxGeometry(0.04, 0.22, 0.05),
+      new THREE.MeshBasicMaterial({ color: '#F59E0B' }),
     );
-    meterDial.position.z = 0.22;
-    const scaleArc = new THREE.Mesh(
-      new THREE.RingGeometry(0.54, 0.58, 32, 1, Math.PI * 0.2, Math.PI * 0.6),
-      new THREE.MeshBasicMaterial({ color: '#C7A76A', transparent: true, opacity: 0.65, side: THREE.DoubleSide }),
+    knobIndex.position.set(0, 0.2, 0.16);
+    this.peVoltageKnob.add(knobIndex);
+    instGroup.add(this.peVoltageKnob);
+
+    // Micro-Ammeter Section (Right side: x = +1.2)
+    const dialBack = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.8, 0.95),
+      new THREE.MeshBasicMaterial({ color: '#0A0F1A' }),
     );
-    scaleArc.position.set(0, -0.26, 0.23);
-    const needleGeo = new THREE.BoxGeometry(0.03, 0.56, 0.02);
-    needleGeo.translate(0, 0.28, 0);
+    dialBack.position.set(1.2, 0.02, 0.64);
+    const arcMesh = new THREE.Mesh(
+      new THREE.RingGeometry(0.52, 0.56, 32, 1, Math.PI * 0.22, Math.PI * 0.56),
+      new THREE.MeshBasicMaterial({ color: '#D8B675', transparent: true, opacity: 0.75, side: THREE.DoubleSide }),
+    );
+    arcMesh.position.set(1.2, -0.22, 0.65);
+
+    const needleGeo = new THREE.BoxGeometry(0.03, 0.54, 0.02);
+    needleGeo.translate(0, 0.27, 0);
     this.peMeterNeedle = new THREE.Mesh(
       needleGeo,
       new THREE.MeshBasicMaterial({ color: '#38BDF8' }),
     );
-    this.peMeterNeedle.position.set(0, -0.26, 0.24);
-    meterGroup.add(meterBox, meterBezel, meterDial, scaleArc, this.peMeterNeedle);
-    g.add(meterGroup);
+    this.peMeterNeedle.position.set(1.2, -0.22, 0.66);
+    this.peMeterNeedle.rotation.z = 0.68; // Zero current at rest
+    instGroup.add(dialBack, arcMesh, this.peMeterNeedle);
 
-    // Authentic Brushed Metal Cathode Target Plate (left inside chamber, x = -3.95)
-    this.peCathodeMat = new THREE.MeshStandardMaterial({
-      color: '#8F99A8',
-      roughness: 0.42,
-      metalness: 0.72,
-    });
-    const cathode = new THREE.Mesh(new THREE.BoxGeometry(0.32, 3.6, 2.9), this.peCathodeMat);
-    cathode.position.set(-3.95, 0, 0);
-    const cathodeStem = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 1.7, 16), mountMat);
-    cathodeStem.rotation.z = Math.PI / 2;
-    cathodeStem.position.set(-4.9, 0, 0);
-    g.add(cathode, cathodeStem);
+    // Red (+) and Black (-) binding terminals on top of the instrument box
+    const redTerminal = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.12, 0.12, 0.28, 16),
+      new THREE.MeshStandardMaterial({ color: '#EF4444', roughness: 0.35, metalness: 0.5 }),
+    );
+    redTerminal.position.set(0.65, 0.74, 0.2);
+    const blackTerminal = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.12, 0.12, 0.28, 16),
+      new THREE.MeshStandardMaterial({ color: '#1E293B', roughness: 0.35, metalness: 0.5 }),
+    );
+    blackTerminal.position.set(-0.65, 0.74, 0.2);
+    instGroup.add(redTerminal, blackTerminal);
+    g.add(instGroup);
 
-    // Collector Anode Ring (right inside chamber, x = +4.05 — fully inside left 65% viewport)
-    this.peAnodeRingMat = new THREE.MeshStandardMaterial({
-      color: '#C7A76A',
-      emissive: '#0B2A3E',
-      emissiveIntensity: 0.0,
-      roughness: 0.38,
-      metalness: 0.76,
-    });
-    const anodeRing = new THREE.Mesh(new THREE.TorusGeometry(1.18, 0.11, 14, 40), this.peAnodeRingMat);
-    anodeRing.rotation.y = Math.PI / 2;
-    anodeRing.position.set(4.05, 0, 0);
-    const anodeStem = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 1.65, 16), mountMat);
-    anodeStem.rotation.z = Math.PI / 2;
-    anodeStem.position.set(4.92, 0, 0);
-    g.add(anodeRing, anodeStem);
+    // 3D curved insulated connecting wires linking instrument to phototube electrodes
+    // Red wire (Anode terminal to anode post)
+    const redCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0.65, -2.65, 3.1),
+      new THREE.Vector3(1.6, -2.8, 2.4),
+      new THREE.Vector3(2.35, -2.9, 1.2),
+      new THREE.Vector3(2.4, -2.6, 0),
+    ]);
+    const redWire = new THREE.Mesh(
+      new THREE.TubeGeometry(redCurve, 24, 0.045, 8, false),
+      new THREE.MeshStandardMaterial({ color: '#DC2626', roughness: 0.45, metalness: 0.2 }),
+    );
+    // Black wire (Cathode terminal to cathode post)
+    const blackCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-0.65, -2.65, 3.1),
+      new THREE.Vector3(-1.8, -2.8, 2.4),
+      new THREE.Vector3(-3.0, -2.9, 1.2),
+      new THREE.Vector3(-3.1, -2.6, 0),
+    ]);
+    const blackWire = new THREE.Mesh(
+      new THREE.TubeGeometry(blackCurve, 24, 0.045, 8, false),
+      new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.45, metalness: 0.2 }),
+    );
+    g.add(redWire, blackWire);
 
-    // Translucent low-glare incident light beam
-    this.peBeamCore = this.makeBeamCylinder('#818CF8', 0.24, false);
+    // 5. Precision UV/Visible collimated light source head (angled downwards)
+    const sourceGroup = new THREE.Group();
+    sourceGroup.position.set(-6.6, 2.8, 1.6);
+    sourceGroup.lookAt(-3.05, 0.1, 0.05);
+
+    const sourceBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.65, 2.6, 24), mountMat);
+    sourceBarrel.rotation.x = Math.PI / 2;
+    // Cooling heatsink fins
+    for (let f = 0; f < 4; f++) {
+      const fin = new THREE.Mesh(new THREE.TorusGeometry(0.72, 0.04, 10, 32), brassMat);
+      fin.position.z = -0.7 + f * 0.45;
+      sourceBarrel.add(fin);
+    }
+    const sourceStand = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.32, 4.2, 16), mountMat);
+    sourceStand.position.set(0, -2.1, 0);
+    sourceStand.rotation.x = -Math.PI / 2;
+    sourceBarrel.add(sourceStand);
+    sourceGroup.add(sourceBarrel);
+    g.add(sourceGroup);
+
+    // Collimated light beam from source nozzle directly to cathode target
+    this.peBeamCore = this.makeBeamCylinder('#818CF8', 0.26, false);
     g.add(this.peBeamCore);
 
-    // Discrete soft photon particles streaming diagonally onto cathode
-    const pGeo = new THREE.SphereGeometry(0.11, 12, 12);
+    // Discrete streaming photon spheres
+    const pGeo = new THREE.SphereGeometry(0.1, 12, 12);
     for (let i = 0; i < 16; i++) {
       const pMat = new THREE.MeshBasicMaterial({
         color: '#A78BFA',
@@ -1437,20 +1391,20 @@ export class OpticsLab3D {
       this.pePhotons.push({
         mesh,
         phase: i / 16,
-        laneY: ((i % 4) - 1.5) * 0.24,
-        laneZ: (((i * 3) % 5) - 2) * 0.16,
+        laneY: ((i % 4) - 1.5) * 0.18,
+        laneZ: (((i * 3) % 5) - 2) * 0.14,
       });
     }
 
-    // 32 Crisp Cyan-Blue Photoelectrons (STRICTLY hidden when E <= W0!)
-    const eGeo = new THREE.SphereGeometry(0.11, 12, 12);
+    // 32 Crisp Photoelectrons with velocity vectors (hidden when below cutoff frequency!)
+    const eGeo = new THREE.SphereGeometry(0.095, 12, 12);
     const eMat = new THREE.MeshBasicMaterial({ color: '#38BDF8' });
-    const streakGeo = new THREE.CylinderGeometry(0.025, 0.008, 0.56, 8);
+    const streakGeo = new THREE.CylinderGeometry(0.022, 0.008, 0.52, 8);
     streakGeo.rotateZ(Math.PI / 2);
     const streakMat = new THREE.MeshBasicMaterial({
       color: '#0EA5E9',
       transparent: true,
-      opacity: 0.58,
+      opacity: 0.6,
       blending: THREE.NormalBlending,
       depthWrite: false,
     });
@@ -1463,53 +1417,76 @@ export class OpticsLab3D {
       g.add(mesh, streak);
 
       const a = (i * 2.39996) % (Math.PI * 2);
-      const r = Math.sqrt((i + 0.5) / 32) * 1.15;
+      const r = Math.sqrt((i + 0.5) / 32) * 1.05;
       this.peElectrons.push({
         mesh,
         streak,
         startY: Math.sin(a) * r,
-        startZ: Math.cos(a) * r * 0.85,
-        spreadY: Math.sin(a + 0.35) * 0.26,
-        spreadZ: Math.cos(a + 0.35) * 0.22,
+        startZ: Math.cos(a) * r * 0.8,
+        spreadY: Math.sin(a + 0.3) * 0.22,
+        spreadZ: Math.cos(a + 0.3) * 0.18,
         phase: (i * 0.37) % 1,
-        speedJitter: 0.86 + (i % 5) * 0.07,
+        speedJitter: 0.88 + (i % 5) * 0.06,
       });
     }
+
+    // Hit proxies for direct-tune raycasting
+    this.createHitProxy(g, 'uv-source', 'einstein-photoelectric', '紫外单色入射光源', '波长与光强', ['wavelength', 'intensity'], [3.2, 3.2, 3.2], [-6.6, 2.8, 1.6]);
+    this.createHitProxy(g, 'phototube', 'einstein-photoelectric', '石英真空光电管', '碱金属靶极逸出功', ['workFunction'], [6.5, 4.5, 4.5], [-0.5, 0, 0]);
+    this.createHitProxy(g, 'bias-circuit', 'einstein-photoelectric', '反向偏压直流源与微安表', '遏止电压与实时光电流', ['stoppingVoltage'], [4.6, 2.2, 2.0], [0, -3.2, 2.9]);
 
     this.registerLab('einstein-photoelectric', g);
   }
 
   private updatePhotoelectricLab(params: LabParamValues, elapsed: number) {
     const metrics = computeLabMetrics('einstein-photoelectric', params);
-    const wavelength = params.wavelength ?? 320;
+    const wavelength = params.wavelength ?? 310;
     const workFunction = params.workFunction ?? 2.28;
     const intensity = params.intensity ?? 70;
+    const stoppingVoltage = params.stoppingVoltage ?? 0;
+
     const isEmitting = metrics.physics.isEmitting > 0.5;
+    const isCutoffByVoltage = metrics.physics.isCutoffByVoltage > 0.5;
+    const isReachingAnode = metrics.physics.isReachingAnode > 0.5;
     const vMaxNorm = metrics.physics.vMaxNorm;
+    const currentUa = metrics.physics.currentUa ?? 0;
+    const stoppingPotential = Math.max(0.001, metrics.physics.stoppingPotential ?? 0.001);
 
     _colTmp.set(wavelengthToHex(wavelength));
     const intensityFrac = THREE.MathUtils.clamp(intensity / 100, 0.1, 1.0);
 
-    // Authentic muted brushed metallic tints by target element
+    // Authentic alkali metallic tints by target material
     if (workFunction <= 2.18) {
-      this.peCathodeMat.color.set('#B89C56'); // Cesium brushed gold
+      this.peCathodeMat.color.set('#C5A059'); // Cesium warm amber gold
+      this.peCathodeMat.roughness = 0.32;
     } else if (workFunction <= 2.5) {
-      this.peCathodeMat.color.set('#8F99A8'); // Sodium satin silver
+      this.peCathodeMat.color.set('#E2E8F0'); // Sodium bright satin silver
+      this.peCathodeMat.roughness = 0.24;
     } else if (workFunction <= 4.5) {
-      this.peCathodeMat.color.set('#6D7F94'); // Zinc slate steel
+      this.peCathodeMat.color.set('#75869B'); // Zinc cool slate steel
+      this.peCathodeMat.roughness = 0.34;
     } else {
-      this.peCathodeMat.color.set('#9DA4AE'); // Platinum dense silver
+      this.peCathodeMat.color.set('#94A3B8'); // Platinum deep dense silver
+      this.peCathodeMat.roughness = 0.20;
     }
 
-    // Translucent diagonal incident light beam hitting cathode
-    _vA.set(1.1, 4.4, 2.0);
-    _vB.set(-3.78, 0.0, 0.0);
-    this.positionBeamBetween(this.peBeamCore, _vA, _vB, 0.26 + intensityFrac * 0.14);
+    // Rotate voltage adjustment knob proportionally to stopping voltage (0 - 4.5 V)
+    this.peVoltageKnob.rotation.z = (stoppingVoltage / 4.5) * Math.PI * 1.5;
+
+    // Collimated light beam hitting cathode target
+    _vA.set(-6.6, 2.8, 1.6);
+    _vB.set(-3.05, 0.1, 0.05);
+    this.positionBeamBetween(this.peBeamCore, _vA, _vB, 0.22 + intensityFrac * 0.12);
     const beamMat = this.peBeamCore.material as THREE.MeshBasicMaterial;
     beamMat.color.copy(_colTmp);
-    beamMat.opacity = 0.12 + intensityFrac * 0.22;
+    beamMat.opacity = 0.15 + intensityFrac * 0.25;
 
-    // Discrete streaming photon spheres
+    // Beam illumination spot on cathode
+    const spotMat = this.peCathodeSpotMesh.material as THREE.MeshBasicMaterial;
+    spotMat.color.copy(_colTmp);
+    spotMat.opacity = 0.35 + intensityFrac * 0.45;
+
+    // Discrete streaming photon spheres from source to cathode
     const activePhotonCount = Math.max(3, Math.round(intensityFrac * this.pePhotons.length));
     for (let i = 0; i < this.pePhotons.length; i++) {
       const p = this.pePhotons[i];
@@ -1518,7 +1495,7 @@ export class OpticsLab3D {
         continue;
       }
       p.mesh.visible = true;
-      const u = (elapsed * 0.88 + p.phase) % 1;
+      const u = (elapsed * 0.95 + p.phase) % 1;
       p.mesh.position.lerpVectors(_vA, _vB, u);
       p.mesh.position.y += p.laneY * (1 - u * 0.3);
       p.mesh.position.z += p.laneZ * (1 - u * 0.3);
@@ -1527,11 +1504,17 @@ export class OpticsLab3D {
       pm.opacity = 0.72 + intensityFrac * 0.24;
     }
 
-    // STRICT PHOTOELECTRIC PHYSICS: Zero electrons & zero current when E <= W0!
+    // STRICT PHOTOELECTRIC PHYSICS:
+    // 1. Below threshold frequency (hν <= W0): STRICTLY 0 photoelectrons emitted!
+    // 2. Above threshold (hν > W0) with U >= Vs: Electrons decelerate to zero and TURN BACK to cathode!
+    // 3. Above threshold with U < Vs: Electrons decelerate but reach anode, producing photocurrent I!
     const activeElectronCount = isEmitting
       ? Math.max(3, Math.round(intensityFrac * this.peElectrons.length))
       : 0;
-    const baseSpeed = 0.32 + vMaxNorm * 0.72;
+    const baseSpeed = 0.35 + vMaxNorm * 0.7;
+
+    const x0 = -3.05;
+    const xAnode = 2.4;
 
     for (let i = 0; i < this.peElectrons.length; i++) {
       const e = this.peElectrons[i];
@@ -1542,136 +1525,247 @@ export class OpticsLab3D {
       }
       e.mesh.visible = true;
       e.streak.visible = true;
-      const u = (elapsed * baseSpeed * e.speedJitter + e.phase) % 1;
-      const x = THREE.MathUtils.lerp(-3.76, 4.02, u);
-      const y = e.startY + e.spreadY * u;
-      const z = e.startZ + e.spreadZ * u;
-      e.mesh.position.set(x, y, z);
-      e.streak.position.set(x - 0.28 * (0.55 + vMaxNorm * 0.45), y, z);
-      e.streak.scale.set(0.6 + vMaxNorm * 0.75, 1, 1);
+
+      const cycle = (elapsed * baseSpeed * e.speedJitter + e.phase) % 1;
+
+      if (isCutoffByVoltage) {
+        // Uniform deceleration in reverse electric field: turning point before anode
+        const turnRatio = Math.min(0.85, Math.max(0.12, (stoppingPotential / Math.max(0.01, stoppingVoltage)) * 0.82));
+        const xTurn = x0 + (xAnode - x0) * turnRatio;
+
+        // Electron moves out to xTurn in first half of cycle (cycle <= 0.5), decelerating to 0;
+        // then accelerates back towards cathode x0 in second half (cycle > 0.5)
+        let x: number;
+        let movingForward: boolean;
+        if (cycle <= 0.5) {
+          const t = cycle * 2; // 0 to 1
+          // Decelerating trajectory: 1 - (1-t)^2
+          const frac = 1 - Math.pow(1 - t, 2);
+          x = x0 + (xTurn - x0) * frac;
+          movingForward = true;
+        } else {
+          const t = (cycle - 0.5) * 2; // 0 to 1
+          // Accelerating back towards x0: t^2
+          const frac = Math.pow(t, 2);
+          x = xTurn - (xTurn - x0) * frac;
+          movingForward = false;
+        }
+
+        const y = e.startY + e.spreadY * (x - x0) / (xAnode - x0);
+        const z = e.startZ + e.spreadZ * (x - x0) / (xAnode - x0);
+        e.mesh.position.set(x, y, z);
+
+        // Orient streak tail along velocity direction
+        const streakOffset = movingForward ? -0.22 : 0.22;
+        e.streak.position.set(x + streakOffset, y, z);
+        e.streak.scale.set(0.6 + vMaxNorm * 0.5, 1, 1);
+      } else {
+        // Reaching anode under partial deceleration
+        const decelRatio = THREE.MathUtils.clamp(stoppingVoltage / stoppingPotential, 0, 0.95);
+        // t -> fraction with deceleration
+        const t = cycle;
+        const frac = t * (2 - t * decelRatio) / (2 - decelRatio);
+        const x = THREE.MathUtils.lerp(x0, xAnode, frac);
+        const y = e.startY + e.spreadY * frac;
+        const z = e.startZ + e.spreadZ * frac;
+
+        e.mesh.position.set(x, y, z);
+        e.streak.position.set(x - 0.24 * (0.6 + vMaxNorm * 0.4), y, z);
+        e.streak.scale.set(0.65 + vMaxNorm * 0.65, 1, 1);
+      }
     }
 
-    // Subtle anode response & micro-ammeter needle deflection
-    this.peAnodeRingMat.emissiveIntensity = isEmitting ? 0.28 + intensityFrac * 0.45 : 0.0;
-    const targetNeedleAngle = isEmitting
-      ? THREE.MathUtils.lerp(0.62, -0.62, intensityFrac * 0.88)
-      : 0.65;
+    // Dynamic Micro-Ammeter needle deflection matching real photocurrent currentUa (0 - 45 μA)
+    // Zero current: needle at 0.68 rad (left). Saturation current (45 μA): needle at -0.68 rad (right).
+    const currentFraction = THREE.MathUtils.clamp(currentUa / 45, 0, 1);
+    const targetNeedleAngle = isReachingAnode
+      ? THREE.MathUtils.lerp(0.68, -0.68, currentFraction)
+      : 0.68; // Strictly 0 when cutoff or below threshold
     this.peMeterNeedle.rotation.z = THREE.MathUtils.lerp(
       this.peMeterNeedle.rotation.z,
       targetNeedleAngle,
-      0.14,
+      0.15,
     );
+
+    // Subtle anode glow when electrons are successfully collected
+    this.peAnodeRingMat.emissiveIntensity = isReachingAnode ? 0.25 + currentFraction * 0.55 : 0.0;
   }
 
   // ============================================================================
-  // LAB 4: MICHELSON INTERFEROMETER (Crisp Unblown Haidinger Rings + Compensator Plate)
+  // LAB 4: MICHELSON INTERFEROMETER (Kinematic Mounts + Dovetail Micrometer + Haidinger Rings)
   // ============================================================================
   private buildMichelsonLab() {
     const g = new THREE.Group();
     const mountMat = this.makeAnodizedBlackMaterial();
     const brassMat = this.makeSatinBrassMaterial();
     const mirrorFaceMat = new THREE.MeshStandardMaterial({
-      color: '#9EB2C8',
-      roughness: 0.16,
-      metalness: 0.84,
+      color: '#CBD5E1',
+      roughness: 0.12,
+      metalness: 0.92,
+      envMapIntensity: 1.2,
     });
 
-    // Collimated Laser Source (left, x = -7.2)
-    const laser = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.42, 2.0, 20), mountMat);
-    laser.rotation.z = Math.PI / 2;
-    laser.position.set(-7.2, 0, 0);
-    g.add(laser);
+    // 1. Frequency-stabilized Monochromatic Laser Source (left, x = -7.2)
+    const laserGroup = new THREE.Group();
+    laserGroup.position.set(-7.2, 0, 0);
 
-    const laserPost = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.3, 4.1, 16), mountMat);
-    laserPost.position.set(-7.2, -2.05, 0);
-    g.add(laserPost);
-
-    // Central 45° Semi-Silvered Beam Splitter at (0, 0, 0)
-    const splitterGeo = new THREE.BoxGeometry(0.14, 3.0, 3.0);
-    const splitter = new THREE.Mesh(splitterGeo, this.makeOpticalGlassMaterial('#9BC4F0', 0.18));
-    splitter.rotation.y = Math.PI / 4;
-    splitter.renderOrder = 3;
-    g.add(splitter);
-
-    const splitterEdge = new THREE.LineSegments(
-      new THREE.EdgesGeometry(splitterGeo),
-      new THREE.LineBasicMaterial({ color: '#C7A76A', transparent: true, opacity: 0.55 }),
+    const laserBody = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.44, 2.2, 24), mountMat);
+    laserBody.rotation.z = Math.PI / 2;
+    // Heatsink cooling rings
+    for (let i = 0; i < 4; i++) {
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.48, 0.035, 10, 32), brassMat);
+      ring.position.y = -0.6 + i * 0.4;
+      laserBody.add(ring);
+    }
+    // Front aperture snout & green power indicator LED
+    const snout = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.32, 0.35, 20), brassMat);
+    snout.position.y = 1.22;
+    const powerLed = new THREE.Mesh(
+      new THREE.SphereGeometry(0.06, 10, 10),
+      new THREE.MeshBasicMaterial({ color: '#10B981' }),
     );
-    splitterEdge.rotation.y = Math.PI / 4;
-    g.add(splitterEdge);
+    powerLed.position.set(0.39, -0.7, 0.2);
+    laserBody.add(snout, powerLed);
 
-    const centerPost = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.38, 2.6, 16), mountMat);
-    centerPost.position.set(0, -2.85, 0);
-    g.add(centerPost);
+    const laserPost = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.32, 3.8, 16), mountMat);
+    laserPost.position.set(0, -2.0, 0);
+    laserGroup.add(laserBody, laserPost);
+    g.add(laserGroup);
 
-    // Parallel Glass Compensator Plate (补偿板) in arm 2 at (1.55, 0, 0), 45° parallel to splitter!
+    // 2. Central 45° Semi-Silvered Beam Splitter (BS) at (0, 0, 0)
+    const splitterGroup = new THREE.Group();
+    const splitterPlateGeo = new THREE.BoxGeometry(0.12, 3.0, 3.0);
+    const splitterPlate = new THREE.Mesh(
+      splitterPlateGeo,
+      this.makeOpticalGlassMaterial('#A0C8F5', 0.22),
+    );
+    splitterPlate.renderOrder = 3;
+
+    // Kinematic 3-screw frame for beam splitter
+    const splitterBezel = new THREE.LineSegments(
+      new THREE.EdgesGeometry(splitterPlateGeo),
+      new THREE.LineBasicMaterial({ color: '#D8B675', transparent: true, opacity: 0.65 }),
+    );
+    // Backing plate with 3 brass thumb adjustment screws
+    const bsBackPlate = new THREE.Mesh(new THREE.BoxGeometry(0.08, 3.1, 3.1), mountMat);
+    bsBackPlate.position.x = -0.12;
+    for (const [sy, sz] of [[1.1, 1.1], [1.1, -1.1], [-1.1, 0]]) {
+      const screw = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.35, 12), brassMat);
+      screw.rotation.z = Math.PI / 2;
+      screw.position.set(-0.24, sy, sz);
+      splitterGroup.add(screw);
+    }
+    splitterGroup.add(splitterPlate, splitterBezel, bsBackPlate);
+    splitterGroup.rotation.y = Math.PI / 4;
+
+    const bsPost = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.36, 2.7, 16), mountMat);
+    bsPost.position.set(0, -2.85, 0);
+    g.add(splitterGroup, bsPost);
+
+    // 3. Parallel Glass Compensator Plate (CP, 补偿板) in reference arm (1.45, 0, 0)
+    // Tilted at exact 45° parallel to the beam splitter, equalizing glass optical path length
+    const compGroup = new THREE.Group();
+    compGroup.position.set(1.45, 0, 0);
     const compGeo = new THREE.BoxGeometry(0.12, 2.6, 2.6);
-    const comp = new THREE.Mesh(compGeo, this.makeOpticalGlassMaterial('#9BC4F0', 0.14));
-    comp.position.set(1.55, 0, 0);
-    comp.rotation.y = Math.PI / 4;
-    comp.renderOrder = 3;
-    g.add(comp);
-
-    const compEdge = new THREE.LineSegments(
+    const compPlate = new THREE.Mesh(compGeo, this.makeOpticalGlassMaterial('#A0C8F5', 0.16));
+    compPlate.renderOrder = 3;
+    const compBezel = new THREE.LineSegments(
       new THREE.EdgesGeometry(compGeo),
-      new THREE.LineBasicMaterial({ color: '#9BC4F0', transparent: true, opacity: 0.42 }),
+      new THREE.LineBasicMaterial({ color: '#93C5FD', transparent: true, opacity: 0.5 }),
     );
-    compEdge.position.set(1.55, 0, 0);
-    compEdge.rotation.y = Math.PI / 4;
-    g.add(compEdge);
+    compGroup.add(compPlate, compBezel);
+    compGroup.rotation.y = Math.PI / 4;
 
     const compPost = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.28, 2.8, 16), mountMat);
-    compPost.position.set(1.55, -2.75, 0);
-    g.add(compPost);
+    compPost.position.set(1.45, -2.75, 0);
+    g.add(compGroup, compPost);
 
-    // Fixed Mirror M1 (back arm, z = -4.6)
-    const m1Group = new THREE.Group();
-    m1Group.position.set(0, 0, -4.6);
-    const m1Face = new THREE.Mesh(new THREE.BoxGeometry(2.7, 2.7, 0.18), mirrorFaceMat);
-    const m1Back = new THREE.Mesh(new THREE.BoxGeometry(2.9, 2.9, 0.24), mountMat);
-    m1Back.position.z = -0.18;
-    const m1Post = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.32, 2.75, 16), mountMat);
-    m1Post.position.set(0, -2.75, -0.18);
-    m1Group.add(m1Face, m1Back, m1Post);
-    g.add(m1Group);
+    // 4. Fixed Reference Mirror M2 (back arm, z = -4.55)
+    const m2Group = new THREE.Group();
+    m2Group.position.set(0, 0, -4.55);
+    const m2Face = new THREE.Mesh(new THREE.BoxGeometry(2.7, 2.7, 0.16), mirrorFaceMat);
+    const m2Back = new THREE.Mesh(new THREE.BoxGeometry(2.9, 2.9, 0.22), mountMat);
+    m2Back.position.z = -0.16;
+    // 3 brass adjustment screws on kinematic mount
+    for (const [sx, sy] of [[1.0, 1.0], [-1.0, 1.0], [0, -1.0]]) {
+      const screw = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.38, 12), brassMat);
+      screw.rotation.x = Math.PI / 2;
+      screw.position.set(sx, sy, -0.38);
+      m2Group.add(screw);
+    }
+    const m2Post = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.32, 2.7, 16), mountMat);
+    m2Post.position.set(0, -2.75, -0.16);
+    m2Group.add(m2Face, m2Back, m2Post);
+    g.add(m2Group);
 
-    // Precision Micrometer Rail & Movable Mirror M2 (right arm, x = 4.6 .. 6.5)
-    const rail = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.32, 1.25), mountMat);
-    rail.position.set(5.6, -3.95, 0);
-    const screw = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 3.8, 12), brassMat);
-    screw.rotation.z = Math.PI / 2;
-    screw.position.set(5.6, -3.72, 0);
-    g.add(rail, screw);
+    // 5. Precision Dovetail Linear Slide Rail & Movable Mirror M1 with Rotating Micrometer Drum
+    // Dovetail bed rail fixed on breadboard (x from 4.0 to 6.8)
+    const railGroup = new THREE.Group();
+    const railBed = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.38, 1.4), mountMat);
+    railBed.position.set(5.3, -3.85, 0);
+    // Precision brass leadscrew
+    const leadScrew = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 3.4, 16), brassMat);
+    leadScrew.rotation.z = Math.PI / 2;
+    leadScrew.position.set(5.3, -3.6, 0);
+    railGroup.add(railBed, leadScrew);
+    g.add(railGroup);
 
+    // Movable carriage group translating with mirrorShift (x in [4.3, 6.1])
     this.miMovableMirrorGroup = new THREE.Group();
-    const m2Face = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.7, 2.7), mirrorFaceMat);
-    const m2Back = new THREE.Mesh(new THREE.BoxGeometry(0.24, 2.9, 2.9), mountMat);
-    m2Back.position.x = 0.18;
-    const m2Knob = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.5, 16), brassMat);
-    m2Knob.rotation.z = Math.PI / 2;
-    m2Knob.position.set(0.5, 0, 0);
-    const m2Post = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.3, 2.65, 16), mountMat);
-    m2Post.position.set(0.18, -2.7, 0);
-    this.miMovableMirrorGroup.add(m2Face, m2Back, m2Knob, m2Post);
-    this.miMovableMirrorGroup.position.set(5.1, 0, 0);
+    this.miMovableMirrorGroup.position.set(4.3, 0, 0);
+
+    const m1Face = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.7, 2.7), mirrorFaceMat);
+    const m1Back = new THREE.Mesh(new THREE.BoxGeometry(0.22, 2.9, 2.9), mountMat);
+    m1Back.position.x = 0.16;
+    // 3 brass kinematic thumb screws on M1 back plate
+    for (const [sy, sz] of [[1.0, 1.0], [1.0, -1.0], [-1.0, 0]]) {
+      const screw = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.35, 12), brassMat);
+      screw.rotation.z = Math.PI / 2;
+      screw.position.set(0.38, sy, sz);
+      this.miMovableMirrorGroup.add(screw);
+    }
+    // Carriage slide block & support post
+    const carriagePost = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.3, 2.65, 16), mountMat);
+    carriagePost.position.set(0.16, -2.7, 0);
+    const slideFoot = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.42, 1.25), mountMat);
+    slideFoot.position.set(0.16, -3.75, 0);
+
+    // Micrometer Thimble Drum (graduated cylinder that rotates as M1 translates)
+    const drumGeo = new THREE.CylinderGeometry(0.32, 0.32, 0.95, 24);
+    drumGeo.rotateZ(Math.PI / 2);
+    this.miMicrometerDrum = new THREE.Mesh(drumGeo, brassMat);
+    this.miMicrometerDrum.position.set(0.85, -3.6, 0);
+    const drumLines = new THREE.LineSegments(
+      new THREE.EdgesGeometry(new THREE.CylinderGeometry(0.325, 0.325, 0.96, 12)),
+      new THREE.LineBasicMaterial({ color: '#1E293B', transparent: true, opacity: 0.75 }),
+    );
+    drumLines.rotation.z = Math.PI / 2;
+    this.miMicrometerDrum.add(drumLines);
+
+    this.miMovableMirrorGroup.add(m1Face, m1Back, carriagePost, slideFoot, this.miMicrometerDrum);
     g.add(this.miMovableMirrorGroup);
 
-    // Concentric Haidinger Equal-Inclination Ring Detector (front arm, z = +4.6)
+    // 6. Observation Screen with Precision Concentric Haidinger Ring Interference Shader (z = +4.55)
     const detGroup = new THREE.Group();
-    detGroup.position.set(0, 0, 4.6);
-    const detHousing = new THREE.Mesh(new THREE.CylinderGeometry(2.12, 2.12, 0.28, 48), mountMat);
+    detGroup.position.set(0, 0, 4.55);
+
+    const detHousing = new THREE.Mesh(new THREE.CylinderGeometry(2.15, 2.15, 0.28, 48), mountMat);
     detHousing.rotation.x = Math.PI / 2;
     detHousing.position.z = 0.16;
-    const detRim = new THREE.Mesh(new THREE.TorusGeometry(2.08, 0.06, 12, 48), brassMat);
-    const detPost = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.3, 2.1, 16), mountMat);
-    detPost.position.set(0, -3.08, 0.16);
+    const detRim = new THREE.Mesh(new THREE.TorusGeometry(2.12, 0.065, 12, 48), brassMat);
+    const detPost = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.32, 2.15, 16), mountMat);
+    detPost.position.set(0, -3.05, 0.16);
     detGroup.add(detHousing, detRim, detPost);
 
-    // Calibrated zero-overexposure Haidinger rings: jet-black dark fringes & pure monochromatic bright rings
+    // Real Haidinger equal-inclination ring interference GLSL shader:
+    // I(r) = I0 * cos²( (2π * Δd / λ) - (π * Δd * r² / (λ * L²)) )
+    // Exact center phase: 2π * Δd / λ -> changing Δd by λ/2 shifts center by exactly 1 full fringe!
+    // As Δd increases, fringe density increases proportionally to Δd / λ!
     this.miScreenMat = new THREE.ShaderMaterial({
       uniforms: {
         uColor: { value: new THREE.Color('#F5B841') },
-        uPhase: { value: 0 },
+        uDeltaD: { value: 440.0 },
+        uWavelength: { value: 589.0 },
       },
       vertexShader: /* glsl */ `
         varying vec2 vUv;
@@ -1682,7 +1776,8 @@ export class OpticsLab3D {
       `,
       fragmentShader: /* glsl */ `
         uniform vec3 uColor;
-        uniform float uPhase;
+        uniform float uDeltaD;
+        uniform float uWavelength;
         varying vec2 vUv;
 
         void main() {
@@ -1690,79 +1785,98 @@ export class OpticsLab3D {
           float r2 = dot(p, p);
           if (r2 > 1.0) discard;
 
-          // Exact Haidinger concentric rings: at center (r2=0), intensity = cos²(Δφ/2)
-          float arg = r2 * 18.0 - uPhase * 0.5;
+          float lambda = max(380.0, uWavelength);
+          // Center phase (r=0): Δφ_0 = 4π * Δd / λ
+          // In cos²(arg), arg_0 = 2π * Δd / λ
+          float arg0 = 2.0 * 3.1415926535 * (uDeltaD / lambda);
+
+          // Equal-inclination concentric ring curvature: Δd causes spatial fringe density
+          // As Δd increases from 0 to 2000 nm, ring density increases gracefully
+          float spatialDensity = 8.0 + (uDeltaD / 120.0);
+          float arg = arg0 - spatialDensity * r2;
+
           float c = cos(arg);
           float ring = c * c;
-          // Crisp dark troughs -> deep pure black; bright crests -> pure color strictly below Bloom threshold
-          float vignette = 1.0 - r2 * 0.22;
+
+          // Soft Gaussian aperture edge falloff
+          float vignette = smoothstep(1.0, 0.15, r2);
           float intensity = ring * vignette;
 
-          vec3 pureBlack = vec3(0.008, 0.010, 0.015);
-          vec3 col = mix(pureBlack, uColor * 0.84, intensity);
+          // Pure zero-intensity deep black troughs & calibrated monochromatic bright crests
+          vec3 darkTrough = vec3(0.006, 0.008, 0.012);
+          vec3 col = mix(darkTrough, uColor * 0.86, intensity);
           gl_FragColor = vec4(col, 1.0);
         }
       `,
       side: THREE.DoubleSide,
     });
 
-    const detFaceBack = new THREE.Mesh(new THREE.CircleGeometry(1.98, 64), this.miScreenMat);
+    const detFaceBack = new THREE.Mesh(new THREE.CircleGeometry(2.0, 64), this.miScreenMat);
     detFaceBack.position.z = -0.01;
-    const detFaceFront = new THREE.Mesh(new THREE.CircleGeometry(1.98, 64), this.miScreenMat);
+    const detFaceFront = new THREE.Mesh(new THREE.CircleGeometry(2.0, 64), this.miScreenMat);
     detFaceFront.position.z = 0.32;
     detGroup.add(detFaceBack, detFaceFront);
     g.add(detGroup);
 
-    // Fine, crisp coherent arm beams (NormalBlending, zero bead clutter)
-    this.miSourceBeam = this.makeBeamCylinder('#F5B841', 0.84, false);
-    this.miArm1Beam = this.makeBeamCylinder('#F5B841', 0.68, false);
-    this.miArm2Beam = this.makeBeamCylinder('#F5B841', 0.68, false);
-    this.miDetectBeam = this.makeBeamCylinder('#F5B841', 0.82, false);
+    // 7. Precision Coherent Beam Hierarchy (NormalBlending, zero whiteout)
+    this.miSourceBeam = this.makeBeamCylinder('#F5B841', 0.85, false); // Full primary beam
+    this.miArm1Beam = this.makeBeamCylinder('#F5B841', 0.58, false);   // 50% split reference arm
+    this.miArm2Beam = this.makeBeamCylinder('#F5B841', 0.58, false);   // 50% split movable arm
+    this.miDetectBeam = this.makeBeamCylinder('#F5B841', 0.78, false); // Recombined interference beam
     g.add(this.miSourceBeam, this.miArm1Beam, this.miArm2Beam, this.miDetectBeam);
+
+    // Hit proxies for direct-tune raycasting
+    this.createHitProxy(g, 'laser-source', 'michelson-interferometer', '稳频 He-Ne 单色激光器', '相干激光波长', ['wavelength'], [3.2, 3.2, 3.2], [-7.2, 0, 0]);
+    this.createHitProxy(g, 'beam-splitter', 'michelson-interferometer', '45° 介质分束镜与补偿板', '分束比与等光程补偿', ['wavelength'], [3.6, 4.2, 3.6], [0.5, 0, 0]);
+    this.createHitProxy(g, 'movable-mirror', 'michelson-interferometer', '精密测微动臂反射镜 M1', '纳米位移与条纹吞吐', ['mirrorShift'], [3.6, 4.2, 3.2], [5.3, 0, 0]);
 
     this.registerLab('michelson-interferometer', g);
   }
 
   private updateMichelsonLab(params: LabParamValues) {
-    const metrics = computeLabMetrics('michelson-interferometer', params);
     const mirrorShift = params.mirrorShift ?? 440;
     const wavelength = params.wavelength ?? 589;
-    const phaseRad = metrics.physics.phaseRad;
 
     _colTmp.set(wavelengthToHex(wavelength));
 
-    const m2X = THREE.MathUtils.mapLinear(mirrorShift, 0, 2000, 4.6, 6.5);
-    this.miMovableMirrorGroup.position.set(m2X, 0, 0);
+    // Smooth physical translation of M1 movable carriage along dovetail rail (x from 4.3 to 6.1)
+    const m1X = 4.3 + (mirrorShift / 2000) * 1.8;
+    this.miMovableMirrorGroup.position.set(m1X, 0, 0);
+
+    // Physical rotation of micrometer thimble drum as leadscrew advances
+    this.miMicrometerDrum.rotation.x = (mirrorShift / 100) * Math.PI * 2;
 
     const origin = _vA.set(0, 0, 0);
     this.positionBeamBetween(this.miSourceBeam, _vB.set(-6.2, 0, 0), origin, 0.058);
-    this.positionBeamBetween(this.miArm1Beam, origin, _vB.set(0, 0, -4.52), 0.05);
-    this.positionBeamBetween(this.miArm2Beam, origin, _vB.set(m2X - 0.1, 0, 0), 0.05);
-    this.positionBeamBetween(this.miDetectBeam, origin, _vB.set(0, 0, 4.55), 0.06);
+    this.positionBeamBetween(this.miArm1Beam, origin, _vB.set(0, 0, -4.48), 0.048);
+    this.positionBeamBetween(this.miArm2Beam, origin, _vB.set(m1X - 0.08, 0, 0), 0.048);
+    this.positionBeamBetween(this.miDetectBeam, origin, _vB.set(0, 0, 4.5), 0.058);
 
     for (const bm of [this.miSourceBeam, this.miArm1Beam, this.miArm2Beam, this.miDetectBeam]) {
       (bm.material as THREE.MeshBasicMaterial).color.copy(_colTmp);
     }
 
+    // Dynamic update of Haidinger ring shader uniforms
     this.miScreenMat.uniforms.uColor.value.copy(_colTmp);
-    this.miScreenMat.uniforms.uPhase.value = phaseRad;
+    this.miScreenMat.uniforms.uDeltaD.value = mirrorShift;
+    this.miScreenMat.uniforms.uWavelength.value = wavelength;
   }
 
   // ============================================================================
-  // LAB 5: OPTICAL FIBER TIR (100% Exact Two-Interface Snell Raytracing)
+  // LAB 5: OPTICAL FIBER TIR (Rotary Stage + Snell Leakage + Evanescent Wave)
   // ============================================================================
   private buildFiberOpticLab() {
     const g = new THREE.Group();
     const mountMat = this.makeAnodizedBlackMaterial();
     const brassMat = this.makeSatinBrassMaterial();
 
-    // Compact coaxial fiber spanning x in [-6.4, +6.4] (fits comfortably in left 65% viewport)
     const fiberLen = 12.8;
-    const coreRadius = 1.35;
-    const cladRadius = 2.15;
+    const coreRadius = 1.30;
+    const cladRadius = 2.10;
 
-    // Inner high-index silica core (ultra-clean low-glare glass)
-    this.fibCoreMat = this.makeOpticalGlassMaterial('#38BDF8', 0.1);
+    // 1. Dual-layer Coaxial Fiber Waveguide (centered at x = 0, spanning x in [-6.4, +6.4])
+    // Inner high-index silica core (clear optical glass with subtle cyan tint)
+    this.fibCoreMat = this.makeOpticalGlassMaterial('#38BDF8', 0.12);
     const coreCyl = new THREE.Mesh(
       new THREE.CylinderGeometry(coreRadius, coreRadius, fiberLen, 40, 1, true),
       this.fibCoreMat,
@@ -1771,26 +1885,26 @@ export class OpticsLab3D {
     coreCyl.renderOrder = 2;
     g.add(coreCyl);
 
-    // Outer low-index cladding glass sleeve (zero white specular patch!)
+    // Outer low-index fluorosilicate cladding sleeve (ultra-low glare glass)
     const cladCyl = new THREE.Mesh(
       new THREE.CylinderGeometry(cladRadius, cladRadius, fiberLen, 40, 1, true),
-      this.makeOpticalGlassMaterial('#94A3B8', 0.07),
+      this.makeOpticalGlassMaterial('#94A3B8', 0.08),
     );
     cladCyl.rotation.z = Math.PI / 2;
     cladCyl.renderOrder = 3;
     g.add(cladCyl);
 
-    // Subtle top/bottom coaxial boundary silhouette lines so core vs cladding is unmistakably legible
-    const outlinePts: number[] = [];
+    // Fine coaxial boundary silhouette lines so core vs cladding interface is crystal clear
+    const coreOutlinePts: number[] = [];
     for (const sign of [-1, 1]) {
-      outlinePts.push(-fiberLen * 0.5, sign * coreRadius, 0, fiberLen * 0.5, sign * coreRadius, 0);
+      coreOutlinePts.push(-fiberLen * 0.5, sign * coreRadius, 0, fiberLen * 0.5, sign * coreRadius, 0);
     }
     const coreOutlineGeo = new THREE.BufferGeometry();
-    coreOutlineGeo.setAttribute('position', new THREE.Float32BufferAttribute(outlinePts, 3));
+    coreOutlineGeo.setAttribute('position', new THREE.Float32BufferAttribute(coreOutlinePts, 3));
     g.add(
       new THREE.LineSegments(
         coreOutlineGeo,
-        new THREE.LineBasicMaterial({ color: '#56CCF2', transparent: true, opacity: 0.56 }),
+        new THREE.LineBasicMaterial({ color: '#38BDF8', transparent: true, opacity: 0.6 }),
       ),
     );
 
@@ -1803,56 +1917,77 @@ export class OpticsLab3D {
     g.add(
       new THREE.LineSegments(
         cladOutlineGeo,
-        new THREE.LineBasicMaterial({ color: '#B4C6DC', transparent: true, opacity: 0.44 }),
+        new THREE.LineBasicMaterial({ color: '#94A3B8', transparent: true, opacity: 0.45 }),
       ),
     );
 
-    // Subtle dashed horizontal optical axis at the air-to-core entry end-face
-    const axisGeo = new THREE.BufferGeometry();
-    axisGeo.setAttribute(
-      'position',
-      new THREE.Float32BufferAttribute([-9.2, 0, 0, -4.4, 0, 0], 3),
-    );
-    const axisLine = new THREE.Line(
-      axisGeo,
-      new THREE.LineDashedMaterial({
-        color: '#F5D38E',
-        dashSize: 0.22,
-        gapSize: 0.16,
-        transparent: true,
-        opacity: 0.36,
-      }),
-    );
-    axisLine.computeLineDistances();
-    g.add(axisLine);
-
-    // End ferrules, core rings, and matte-black V-block supports
+    // Optical fiber SMA-905 connector ferrules and mounting V-blocks on both ends
     for (const side of [-1, 1]) {
-      const ferrule = new THREE.Mesh(new THREE.TorusGeometry(cladRadius, 0.065, 12, 48), brassMat);
+      const ferrule = new THREE.Mesh(new THREE.TorusGeometry(cladRadius, 0.07, 12, 48), brassMat);
       ferrule.rotation.y = Math.PI / 2;
       ferrule.position.set(side * (fiberLen * 0.5), 0, 0);
       g.add(ferrule);
 
-      const coreRing = new THREE.Mesh(
-        new THREE.TorusGeometry(coreRadius, 0.032, 10, 48),
-        new THREE.MeshBasicMaterial({ color: '#38BDF8', transparent: true, opacity: 0.55 }),
+      const coreEndRing = new THREE.Mesh(
+        new THREE.TorusGeometry(coreRadius, 0.035, 10, 48),
+        new THREE.MeshBasicMaterial({ color: '#38BDF8', transparent: true, opacity: 0.65 }),
       );
-      coreRing.rotation.y = Math.PI / 2;
-      coreRing.position.set(side * (fiberLen * 0.5), 0, 0);
-      g.add(coreRing);
+      coreEndRing.rotation.y = Math.PI / 2;
+      coreEndRing.position.set(side * (fiberLen * 0.5), 0, 0);
+      g.add(coreEndRing);
 
-      const stand = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.34, 1.95, 16), mountMat);
-      stand.position.set(side * 4.8, -3.15, 0);
-      g.add(stand);
+      const vBlock = new THREE.Mesh(new THREE.BoxGeometry(0.8, 1.2, 1.6), mountMat);
+      vBlock.position.set(side * 4.6, -2.5, 0);
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.32, 1.8, 16), mountMat);
+      post.position.set(side * 4.6, -3.3, 0);
+      g.add(vBlock, post);
     }
 
-    // Air entry & exit beams (NormalBlending, razor-sharp)
+    // 2. Precision Rotary Goniometer Stage & Swiveling Diode Laser Launcher
+    // Arc track with graduated degree tick marks on breadboard beneath entrance
+    const gonioGroup = new THREE.Group();
+    gonioGroup.position.set(-fiberLen * 0.5, -3.85, 0);
+    const arcBed = new THREE.Mesh(
+      new THREE.RingGeometry(3.2, 4.2, 48, 1, Math.PI * 0.85, Math.PI * 0.45),
+      mountMat,
+    );
+    arcBed.rotation.x = -Math.PI / 2;
+    gonioGroup.add(arcBed);
+    g.add(gonioGroup);
+
+    // Swiveling launcher arm pivoted at fiber entrance center (-6.4, 0, 0)
+    this.fibLauncherGroup = new THREE.Group();
+    this.fibLauncherGroup.position.set(-fiberLen * 0.5, 0, 0);
+
+    // Arm extending outwards along (-cos, -sin, 0)
+    const armLen = 3.6;
+    const armMesh = new THREE.Mesh(new THREE.BoxGeometry(armLen, 0.16, 0.32), mountMat);
+    armMesh.position.set(-armLen * 0.5, 0, 0);
+    // Collimated Diode Laser Head mounted at outer end of arm
+    const laserHead = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.38, 1.6, 20), mountMat);
+    laserHead.rotation.z = Math.PI / 2;
+    laserHead.position.set(-armLen, 0, 0);
+    // Brass aperture snout aimed towards pivot origin
+    const laserSnout = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.26, 0.35, 16), brassMat);
+    laserSnout.rotation.z = Math.PI / 2;
+    laserSnout.position.set(-armLen + 0.95, 0, 0);
+    const laserSupport = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.18, 3.4, 12), mountMat);
+    laserSupport.position.set(-armLen, -1.8, 0);
+
+    this.fibLauncherGroup.add(armMesh, laserHead, laserSnout, laserSupport);
+    g.add(this.fibLauncherGroup);
+
+    // 3. Air Entry & Exit Beams
     this.fibEntryBeam = this.makeBeamCylinder('#22D3EE', 0.9, false);
     this.fibExitBeam = this.makeBeamCylinder('#22D3EE', 0.86, false);
     g.add(this.fibEntryBeam, this.fibExitBeam);
 
-    // Up to 8 internal core bounce segments + crisp contact dots + Snell cladding leakage beams
-    const dotGeo = new THREE.SphereGeometry(0.1, 12, 12);
+    // 4. Internal Core Bounce Segments, Contact Dots, Leakage Beams, and Evanescent Wave Glows
+    const dotGeo = new THREE.SphereGeometry(0.09, 12, 12);
+    // Evanescent wave glow geometry: thin curved disc matching core boundary
+    const glowGeo = new THREE.CylinderGeometry(0.42, 0.42, 0.12, 16);
+    glowGeo.rotateZ(Math.PI / 2);
+
     for (let i = 0; i < 8; i++) {
       const coreBeam = this.makeBeamCylinder('#22D3EE', 0.9, false);
       const bounceDot = new THREE.Mesh(
@@ -1861,12 +1996,25 @@ export class OpticsLab3D {
       );
       const leakBeam = this.makeBeamCylinder('#F97316', 0.88, false);
       leakBeam.visible = false;
-      g.add(coreBeam, bounceDot, leakBeam);
+
+      // Evanescent wave glow at boundary (visible only under TIR!)
+      const glowMat = new THREE.MeshBasicMaterial({
+        color: '#38BDF8',
+        transparent: true,
+        opacity: 0.55,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const evanescentGlow = new THREE.Mesh(glowGeo, glowMat);
+      evanescentGlow.visible = false;
+
+      g.add(coreBeam, bounceDot, leakBeam, evanescentGlow);
       this.fibSegments.push({ coreBeam, bounceDot, leakBeam });
+      this.fibEvanescentGlows.push(evanescentGlow);
     }
 
-    // Subtle guided light pulses inside the core when TIR is active
-    const pulseGeo = new THREE.SphereGeometry(0.085, 10, 10);
+    // 5. Guided light pulses inside core under TIR
+    const pulseGeo = new THREE.SphereGeometry(0.08, 10, 10);
     for (let i = 0; i < 6; i++) {
       const mesh = new THREE.Mesh(
         pulseGeo,
@@ -1880,6 +2028,11 @@ export class OpticsLab3D {
       this.fibPathPts.push(new THREE.Vector3());
     }
 
+    // Hit proxies for direct-tune raycasting
+    this.createHitProxy(g, 'launch-laser', 'fiber-optic', '测角仪旋转耦合激光器', '空气端面入射角 θ_in', ['incidentAngle'], [3.6, 3.6, 3.6], [-8.2, 0, 0]);
+    this.createHitProxy(g, 'fiber-core', 'fiber-optic', '熔融石英纤芯', '纤芯折射率 n₁', ['coreIndex'], [8.0, 3.5, 3.5], [-0.5, 0, 0]);
+    this.createHitProxy(g, 'bend-fixture', 'fiber-optic', '氟硅酸盐包层套管', '包层折射率与全反射界面', ['claddingIndex'], [8.0, 4.2, 4.2], [1.5, 0, 0]);
+
     this.registerLab('fiber-optic', g);
   }
 
@@ -1890,20 +2043,31 @@ export class OpticsLab3D {
     const isTir = metrics.physics.isTir > 0.5;
     const cladRefractedDeg = metrics.physics.cladRefractedDeg;
 
+    // Use exact polarization-averaged Fresnel reflectance R from metrics
+    const fresnelR = THREE.MathUtils.clamp(metrics.physics.fresnelR ?? 0.25, 0.05, 0.95);
+
     const fiberHalfLen = 6.4;
-    const coreRadius = 1.35;
+    const coreRadius = 1.30;
 
     const entryRad = entryAngleDeg * DEG_TO_RAD;
     const thetaTRad = thetaTDeg * DEG_TO_RAD;
 
-    // 1. Air incident ray hitting the center of the left fiber end-face (-6.4, 0, 0) at exact angle θ_in
-    const entryLen = 3.1;
-    _vA.set(-fiberHalfLen - Math.cos(entryRad) * entryLen, -Math.sin(entryRad) * entryLen, 0);
+    // 1. Precision Rotary Launcher swivels physically with incidentAngle
+    this.fibLauncherGroup.rotation.z = -entryRad;
+
+    // Entry beam from laser nozzle to fiber entrance center (-fiberHalfLen, 0, 0)
+    const armLen = 3.6;
+    const nozzleDist = armLen - 0.95;
+    _vA.set(
+      -fiberHalfLen - Math.cos(entryRad) * nozzleDist,
+      -Math.sin(entryRad) * nozzleDist,
+      0,
+    );
     _vB.set(-fiberHalfLen, 0, 0);
-    this.positionBeamBetween(this.fibEntryBeam, _vA, _vB, 0.062);
+    this.positionBeamBetween(this.fibEntryBeam, _vA, _vB, 0.058);
     (this.fibEntryBeam.material as THREE.MeshBasicMaterial).color.set('#22D3EE');
 
-    // 2. Trace exact refracted ray inside the core at angle θ_t = arcsin(sin(θ_in) / n1)
+    // 2. Exact Snell raytracing inside the core at angle θ_t = arcsin(sin(θ_in) / n1)
     let x = -fiberHalfLen;
     let y = 0;
     let dirY = 1;
@@ -1919,17 +2083,18 @@ export class OpticsLab3D {
     const tanT = Math.tan(thetaTRad);
 
     if (tanT < 1e-4) {
-      // Axial ray (θ_in = 0°): propagates straight down the fiber centerline with zero wall bounces!
+      // Axial ray (θ_in = 0°): straight down centerline with zero wall bounces
       const seg = this.fibSegments[0];
       const pStart = this.fibPathPts[0];
       const pEnd = this.fibPathPts[1];
       pEnd.set(fiberHalfLen, 0, 0);
-      this.positionBeamBetween(seg.coreBeam, pStart, pEnd, 0.065);
+      this.positionBeamBetween(seg.coreBeam, pStart, pEnd, 0.062);
       const bm = seg.coreBeam.material as THREE.MeshBasicMaterial;
       bm.color.set('#22D3EE');
       bm.opacity = 0.92;
       seg.bounceDot.visible = false;
       seg.leakBeam.visible = false;
+      this.fibEvanescentGlows[0].visible = false;
       segIdx = 1;
       ptCount = 2;
       exitPointY = 0;
@@ -1954,49 +2119,66 @@ export class OpticsLab3D {
         }
 
         const seg = this.fibSegments[segIdx];
+        const glow = this.fibEvanescentGlows[segIdx];
         const pStart = this.fibPathPts[ptCount - 1];
         const pEnd = this.fibPathPts[ptCount];
         pEnd.set(nextX, nextY, 0);
 
-        // Under TIR: lossless pure cyan transmission. Under leakage: steep Fresnel reflection decay!
-        const atten = isTir ? Math.max(0.82, 1 - segIdx * 0.02) : Math.pow(0.32, segIdx);
+        // Strict Physics: Under TIR, 100% reflectance (lossless).
+        // Under refraction leakage, core beam reflects with Fresnel reflectance R < 1, attenuating exponentially R^k!
+        const atten = isTir ? Math.max(0.85, 1 - segIdx * 0.015) : Math.pow(fresnelR, segIdx);
 
         this.positionBeamBetween(
           seg.coreBeam,
           pStart,
           pEnd,
-          isTir ? 0.062 : 0.058 * Math.max(0.35, atten),
+          isTir ? 0.058 : 0.055 * Math.max(0.25, Math.sqrt(atten)),
         );
         const bmMat = seg.coreBeam.material as THREE.MeshBasicMaterial;
         bmMat.color.set(isTir ? '#22D3EE' : segIdx === 0 ? '#22D3EE' : '#F59E0B');
-        bmMat.opacity = isTir ? 0.92 * atten : segIdx === 0 ? 0.9 : 0.65 * atten;
+        bmMat.opacity = isTir ? 0.92 * atten : segIdx === 0 ? 0.88 : 0.65 * atten;
 
         if (hitWall) {
-          seg.bounceDot.visible = atten > 0.08;
+          seg.bounceDot.visible = atten > 0.05;
           seg.bounceDot.position.copy(pEnd);
           const dm = seg.bounceDot.material as THREE.MeshBasicMaterial;
           dm.color.set(isTir ? '#E0F2FE' : '#FDBA74');
-          dm.opacity = (isTir ? 0.85 : 0.78) * Math.max(0.25, atten);
+          dm.opacity = (isTir ? 0.85 : 0.75) * Math.max(0.2, atten);
 
-          if (!isTir && segIdx < 3) {
-            // Exact Snell refracted beam escaping through the cladding at angle (90° - θ_clad) from axis!
-            const leakAxisAngle = Math.max(5, 90 - cladRefractedDeg) * DEG_TO_RAD;
-            const leakLen = 2.85 * Math.max(0.5, atten);
-            _vA.set(
-              pEnd.x + Math.cos(leakAxisAngle) * leakLen,
-              pEnd.y + dirY * Math.sin(leakAxisAngle) * leakLen,
-              0,
-            );
-            this.positionBeamBetween(seg.leakBeam, pEnd, _vA, 0.06 * Math.max(0.5, atten));
-            const lm = seg.leakBeam.material as THREE.MeshBasicMaterial;
-            lm.color.set('#F97316');
-            lm.opacity = 0.88 * Math.max(0.35, atten);
-          } else {
+          if (isTir) {
+            // TOTAL INTERNAL REFLECTION:
+            // 1. Refracted leakage beam completely vanishes!
             seg.leakBeam.visible = false;
+            // 2. Evanescent wave (倏逝波) thin boundary glow appears outside core in cladding
+            glow.visible = true;
+            glow.position.set(pEnd.x, pEnd.y + dirY * 0.08, 0);
+            const gm = glow.material as THREE.MeshBasicMaterial;
+            gm.opacity = (0.42 + Math.sin(elapsed * 4.0 + segIdx) * 0.1) * atten;
+          } else {
+            // BELOW CRITICAL ANGLE (LEAKAGE):
+            // 1. Evanescent wave disappears (wave is a true propagating refracted wave)
+            glow.visible = false;
+            // 2. Refracted leakage beam escaping into cladding at exact Snell angle β = (90° - θ_clad)
+            if (segIdx < 3 && atten > 0.08) {
+              const leakAxisAngle = Math.max(5, 90 - cladRefractedDeg) * DEG_TO_RAD;
+              const leakLen = 2.75 * Math.max(0.5, atten);
+              _vA.set(
+                pEnd.x + Math.cos(leakAxisAngle) * leakLen,
+                pEnd.y + dirY * Math.sin(leakAxisAngle) * leakLen,
+                0,
+              );
+              this.positionBeamBetween(seg.leakBeam, pEnd, _vA, 0.055 * Math.max(0.4, 1 - fresnelR));
+              const lm = seg.leakBeam.material as THREE.MeshBasicMaterial;
+              lm.color.set('#F97316');
+              lm.opacity = 0.88 * Math.max(0.3, 1 - fresnelR);
+            } else {
+              seg.leakBeam.visible = false;
+            }
           }
         } else {
           seg.bounceDot.visible = false;
           seg.leakBeam.visible = false;
+          glow.visible = false;
         }
 
         ptCount++;
@@ -2012,9 +2194,10 @@ export class OpticsLab3D {
       this.fibSegments[k].coreBeam.visible = false;
       this.fibSegments[k].bounceDot.visible = false;
       this.fibSegments[k].leakBeam.visible = false;
+      this.fibEvanescentGlows[k].visible = false;
     }
 
-    // 3. Clean exit ray refracting back into air at right end-face when guided under TIR
+    // 3. Exit ray refracting into air at right end-face (only when light is guided under TIR)
     if (reachedExitFace && isTir) {
       _vA.set(fiberHalfLen, exitPointY, 0);
       _vB.set(
@@ -2022,15 +2205,15 @@ export class OpticsLab3D {
         exitPointY + exitDirY * Math.sin(entryRad) * 2.4,
         0,
       );
-      this.positionBeamBetween(this.fibExitBeam, _vA, _vB, 0.06);
-      (this.fibExitBeam.material as THREE.MeshBasicMaterial).opacity = 0.86;
+      this.positionBeamBetween(this.fibExitBeam, _vA, _vB, 0.058);
+      (this.fibExitBeam.material as THREE.MeshBasicMaterial).opacity = 0.88;
     } else {
       this.fibExitBeam.visible = false;
     }
 
     this.fibCoreMat.color.set(isTir ? '#38BDF8' : '#7C624A');
 
-    // Animate subtle light pulses along active guided path
+    // 4. Subtle guided light pulses inside the core when TIR is active
     const totalSegs = Math.max(1, this.fibActiveSegCount);
     for (let i = 0; i < this.fibPhotons.length; i++) {
       const fp = this.fibPhotons[i];
@@ -2043,7 +2226,9 @@ export class OpticsLab3D {
       const exact = u * totalSegs;
       const idx0 = Math.min(totalSegs - 1, Math.floor(exact));
       const frac = exact - idx0;
-      fp.mesh.position.lerpVectors(this.fibPathPts[idx0], this.fibPathPts[idx0 + 1], frac);
+      if (this.fibPathPts[idx0] && this.fibPathPts[idx0 + 1]) {
+        fp.mesh.position.lerpVectors(this.fibPathPts[idx0], this.fibPathPts[idx0 + 1], frac);
+      }
     }
   }
 
@@ -2209,6 +2394,11 @@ export class OpticsLab3D {
       });
     }
 
+    // Hit proxies for direct-tune raycasting
+    this.createHitProxy(g, 'ruby-rod', 'ruby-laser', 'Cr3+:Al2O3 红宝石晶体棒', '光泵浦功率与粒子数反转', ['pumpPower'], [6.8, 3.5, 3.5], [-2.5, 0, 0]);
+    this.createHitProxy(g, 'resonant-cavity', 'ruby-laser', '光学谐振输出镜', '输出反射率与增益阈值', ['reflectivity'], [3.0, 3.5, 3.5], [1.35, 0, 0]);
+    this.createHitProxy(g, 'power-meter', 'ruby-laser', '激光功率探测靶屏', '激光输出功率读数', ['wavelength'], [3.2, 4.5, 4.5], [7.1, 0, 0]);
+
     this.registerLab('ruby-laser', g);
   }
 
@@ -2301,6 +2491,994 @@ export class OpticsLab3D {
     }
   }
 
+  // ============================================================================
+  // LAB 7: NEWTON'S RINGS INTERFERENCE (Plano-Convex Lens + 45° Beam Splitter)
+  // ============================================================================
+  private buildNewtonsRingsLab() {
+    const g = new THREE.Group();
+    const mountMat = this.makeAnodizedBlackMaterial();
+    const brassMat = this.makeSatinBrassMaterial();
+
+    // 1. Black velvet anti-reflective pad and optical flat glass baseplate
+    const pad = new THREE.Mesh(
+      new THREE.BoxGeometry(7.6, 0.12, 7.6),
+      new THREE.MeshStandardMaterial({ color: '#090D15', roughness: 0.95, metalness: 0.05 }),
+    );
+    pad.position.set(0, -3.98, 0);
+    g.add(pad);
+
+    const plateGeo = new THREE.BoxGeometry(7.2, 0.42, 7.2);
+    const flatPlate = new THREE.Mesh(plateGeo, this.makeOpticalGlassMaterial('#8EB8E8', 0.16));
+    flatPlate.position.set(0, -3.71, 0);
+    flatPlate.renderOrder = 3;
+    g.add(flatPlate);
+
+    const plateEdges = new THREE.LineSegments(
+      new THREE.EdgesGeometry(plateGeo),
+      new THREE.LineBasicMaterial({ color: '#BED8F6', transparent: true, opacity: 0.45 }),
+    );
+    plateEdges.position.copy(flatPlate.position);
+    g.add(plateEdges);
+
+    // 2. Plano-convex quartz lens assembly (curved bottom facing down, flat top facing up)
+    this.nrLensGroup = new THREE.Group();
+    this.nrLensGroup.position.set(0, -3.49, 0);
+
+    const lensPts: THREE.Vector2[] = [];
+    const lensR = 3.1;
+    const lensSteps = 24;
+    for (let i = 0; i <= lensSteps; i++) {
+      const r = (i / lensSteps) * lensR;
+      const sag = (r * r) / (2 * 8.5);
+      lensPts.push(new THREE.Vector2(r, sag));
+    }
+    lensPts.push(new THREE.Vector2(lensR, 0.62));
+    lensPts.push(new THREE.Vector2(0, 0.62));
+    const lensGeo = new THREE.LatheGeometry(lensPts, 48);
+    const lensMesh = new THREE.Mesh(lensGeo, this.makeOpticalGlassMaterial('#9DC2ED', 0.22));
+    lensMesh.renderOrder = 4;
+    this.nrLensGroup.add(lensMesh);
+
+    // Precision brass retaining ring with knurled bevels
+    const retainRing = new THREE.Mesh(new THREE.TorusGeometry(3.12, 0.14, 14, 48), brassMat);
+    retainRing.rotation.x = Math.PI / 2;
+    retainRing.position.set(0, 0.58, 0);
+    this.nrLensGroup.add(retainRing);
+
+    // 3 precision satin-brass leveling/pressure micrometer thumb-screws spaced 120° apart
+    for (let k = 0; k < 3; k++) {
+      const ang = (k * Math.PI * 2) / 3;
+      const screwGroup = new THREE.Group();
+      screwGroup.position.set(Math.cos(ang) * 3.35, 0.65, Math.sin(ang) * 3.35);
+
+      const knob = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.38, 20), brassMat);
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.72, 12), mountMat);
+      shaft.position.y = -0.32;
+      screwGroup.add(knob, shaft);
+      this.nrLensGroup.add(screwGroup);
+    }
+    g.add(this.nrLensGroup);
+
+    // 3. Newton's rings shader for contact area and overhead observation screen
+    const newtonShaderDef = {
+      uniforms: {
+        uWavelength: { value: 589.0 },
+        uIsWhiteLight: { value: 0.0 },
+        uCurvatureRadius: { value: 2.0 },
+        uFilmIndex: { value: 1.0 },
+        uCentralGap: { value: 0.0 },
+      },
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uWavelength;
+        uniform float uIsWhiteLight;
+        uniform float uCurvatureRadius;
+        uniform float uFilmIndex;
+        uniform float uCentralGap;
+        varying vec2 vUv;
+
+        vec3 spectralColor(float lam) {
+          if (lam >= 620.0) return vec3(0.88, 0.14, 0.14);
+          if (lam >= 590.0) return vec3(0.95, 0.48, 0.08);
+          if (lam >= 560.0) return vec3(0.92, 0.76, 0.04);
+          if (lam >= 510.0) return vec3(0.08, 0.76, 0.44);
+          if (lam >= 480.0) return vec3(0.05, 0.72, 0.88);
+          if (lam >= 440.0) return vec3(0.18, 0.42, 0.94);
+          return vec3(0.52, 0.22, 0.92);
+        }
+
+        void main() {
+          vec2 center = vec2(0.5, 0.5);
+          float rNorm = length(vUv - center) * 2.0;
+          if (rNorm > 1.0) {
+            discard;
+          }
+          float rMm = rNorm * 6.2;
+          float rM = rMm * 1e-3;
+
+          float eM = uCentralGap * 1e-9 + (rM * rM) / (2.0 * max(0.5, uCurvatureRadius));
+
+          vec3 finalColor = vec3(0.0);
+
+          if (uIsWhiteLight > 0.5) {
+            float lams[7];
+            lams[0] = 650.0;
+            lams[1] = 605.0;
+            lams[2] = 575.0;
+            lams[3] = 535.0;
+            lams[4] = 495.0;
+            lams[5] = 455.0;
+            lams[6] = 415.0;
+
+            vec3 accum = vec3(0.0);
+            for (int i = 0; i < 7; i++) {
+              float lamM = lams[i] * 1e-9;
+              float phase = (2.0 * 3.14159265 * uFilmIndex * eM) / lamM;
+              float I = sin(phase) * sin(phase);
+              accum += spectralColor(lams[i]) * I;
+            }
+            accum /= 7.0;
+
+            float coherence = exp(-rM * rM * 2.8 / (0.65 * max(0.5, uCurvatureRadius) * 1e-6));
+            finalColor = mix(vec3(0.72, 0.74, 0.78), accum * 1.5, coherence);
+            float centerDark = smoothstep(0.0, 0.04, rNorm + uCentralGap * 0.002);
+            if (uCentralGap < 5.0) {
+              finalColor *= centerDark;
+            }
+          } else {
+            float lamM = uWavelength * 1e-9;
+            float phase = (2.0 * 3.14159265 * uFilmIndex * eM) / lamM;
+            float I = sin(phase) * sin(phase);
+
+            vec3 baseHue = spectralColor(uWavelength);
+            vec3 darkBase = vec3(0.012, 0.016, 0.024);
+            finalColor = mix(darkBase, baseHue * 0.95, I);
+            finalColor += vec3(0.95, 0.98, 1.0) * pow(I, 5.0) * 0.22;
+          }
+
+          float edgeAlpha = 1.0 - smoothstep(0.96, 1.0, rNorm);
+          gl_FragColor = vec4(finalColor, edgeAlpha);
+        }
+      `,
+      transparent: true,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    };
+
+    // 4. Contact rings disc at the lens-plate interface (y = -3.48)
+    this.nrContactRingsMat = new THREE.ShaderMaterial({
+      ...newtonShaderDef,
+      uniforms: THREE.UniformsUtils.clone(newtonShaderDef.uniforms),
+    });
+    const contactDisc = new THREE.Mesh(new THREE.CircleGeometry(3.08, 48), this.nrContactRingsMat);
+    contactDisc.rotation.x = -Math.PI / 2;
+    contactDisc.position.set(0, -3.48, 0);
+    g.add(contactDisc);
+
+    // 5. Overhead 45° Semi-Transparent Beam Splitter Plate at y = -0.5
+    const splitterGroup = new THREE.Group();
+    splitterGroup.position.set(0, -0.5, 0);
+
+    const bsFrame = new THREE.Mesh(new THREE.BoxGeometry(4.8, 0.18, 4.8), mountMat);
+    bsFrame.rotation.z = Math.PI / 4;
+    splitterGroup.add(bsFrame);
+
+    const bsGlass = new THREE.Mesh(
+      new THREE.BoxGeometry(4.4, 0.08, 4.4),
+      new THREE.MeshStandardMaterial({
+        color: '#98C2F0',
+        emissive: '#183254',
+        emissiveIntensity: 0.15,
+        roughness: 0.18,
+        metalness: 0.45,
+        transparent: true,
+        opacity: 0.42,
+        depthWrite: false,
+      }),
+    );
+    bsGlass.rotation.z = Math.PI / 4;
+    splitterGroup.add(bsGlass);
+
+    const bsPost = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.32, 3.2, 16), mountMat);
+    bsPost.position.set(0, -1.6, -2.4);
+    splitterGroup.add(bsPost);
+    g.add(splitterGroup);
+
+    // 6. Collimated horizontal incident beam from left (x = -7.4) heading to the 45° splitter
+    this.nrSourceBeam = this.makeBeamCylinder('#F59E0B', 0.72, false);
+    g.add(this.nrSourceBeam);
+
+    const lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.78, 2.2, 24), mountMat);
+    lamp.rotation.z = Math.PI / 2;
+    lamp.position.set(-7.2, -0.5, 0);
+    const lampRim = new THREE.Mesh(new THREE.TorusGeometry(0.68, 0.05, 12, 32), brassMat);
+    lampRim.rotation.y = Math.PI / 2;
+    lampRim.position.set(-6.1, -0.5, 0);
+    const lampPost = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.34, 3.6, 16), mountMat);
+    lampPost.position.set(-7.2, -2.3, 0);
+    g.add(lamp, lampRim, lampPost);
+
+    this.nrDownBeam = this.makeBeamCylinder('#F59E0B', 0.64, false);
+    g.add(this.nrDownBeam);
+
+    // 7. Upper / angled high-contrast Observation Screen at y = 3.6, x = 0, z = 0
+    const screenGroup = new THREE.Group();
+    screenGroup.position.set(0, 3.6, 0);
+    screenGroup.rotation.x = 0.42;
+
+    const screenBox = new THREE.Mesh(new THREE.CylinderGeometry(2.7, 2.8, 0.32, 40), mountMat);
+    screenBox.rotation.x = Math.PI / 2;
+    screenGroup.add(screenBox);
+
+    const screenRim = new THREE.Mesh(new THREE.TorusGeometry(2.7, 0.065, 12, 48), brassMat);
+    screenGroup.add(screenRim);
+
+    this.nrScreenMat = new THREE.ShaderMaterial({
+      ...newtonShaderDef,
+      uniforms: THREE.UniformsUtils.clone(newtonShaderDef.uniforms),
+    });
+    const screenDisc = new THREE.Mesh(new THREE.CircleGeometry(2.58, 48), this.nrScreenMat);
+    screenDisc.position.set(0, 0, 0.17);
+    screenGroup.add(screenDisc);
+
+    const ocularTube = new THREE.Mesh(new THREE.CylinderGeometry(0.72, 0.88, 2.2, 24), mountMat);
+    ocularTube.position.set(0, 1.4, 0);
+    g.add(ocularTube);
+    g.add(screenGroup);
+
+    // 8. Interactive raycast hit proxies
+    this.createHitProxy(
+      g,
+      'lens-stage',
+      'newtons-rings',
+      '平凸透镜与微调压圈',
+      '调节曲率半径 R 与微隙抬升 e₀',
+      ['curvatureRadius', 'centralGap'],
+      [6.4, 2.2, 6.4],
+      [0, -3.2, 0],
+    );
+    this.createHitProxy(
+      g,
+      'light-source',
+      'newtons-rings',
+      '准直照明光源',
+      '单色光波长与白光模式切换',
+      ['wavelength', 'isWhiteLight'],
+      [3.2, 3.2, 3.2],
+      [-7.2, -0.5, 0],
+    );
+    this.createHitProxy(
+      g,
+      'film-medium',
+      'newtons-rings',
+      '接触薄膜介质层',
+      '注入空气、水或浸油改变介质折射率',
+      ['filmIndex'],
+      [6.8, 1.8, 6.8],
+      [0, -3.8, 0],
+    );
+    this.createHitProxy(
+      g,
+      'view-screen',
+      'newtons-rings',
+      '等厚干涉观察显微屏',
+      '放大观察内疏外密暗环与中心状态',
+      ['centralGap', 'curvatureRadius'],
+      [5.5, 3.0, 5.5],
+      [0, 3.6, 0],
+    );
+
+    this.registerLab('newtons-rings', g);
+  }
+
+  private updateNewtonsRingsLab(params: LabParamValues) {
+    const wavelength = params.wavelength ?? 589;
+    const isWhite = (params.isWhiteLight ?? 0) > 0.5 ? 1.0 : 0.0;
+    const curvatureRadius = params.curvatureRadius ?? 2.0;
+    const filmIndex = params.filmIndex ?? 1.0;
+    const centralGap = params.centralGap ?? 0;
+
+    _colTmp.set(isWhite > 0.5 ? '#F8FAFC' : wavelengthToHex(wavelength));
+
+    const liftY = (centralGap / 600) * 0.35;
+    this.nrLensGroup.position.set(0, -3.49 + liftY, 0);
+
+    for (const mat of [this.nrContactRingsMat, this.nrScreenMat]) {
+      mat.uniforms.uWavelength.value = wavelength;
+      mat.uniforms.uIsWhiteLight.value = isWhite;
+      mat.uniforms.uCurvatureRadius.value = curvatureRadius;
+      mat.uniforms.uFilmIndex.value = filmIndex;
+      mat.uniforms.uCentralGap.value = centralGap;
+    }
+
+    _vA.set(-6.1, -0.5, 0);
+    _vB.set(0, -0.5, 0);
+    this.positionBeamBetween(this.nrSourceBeam, _vA, _vB, isWhite > 0.5 ? 0.12 : 0.08);
+    const srcMat = this.nrSourceBeam.material as THREE.MeshBasicMaterial;
+    srcMat.color.copy(_colTmp);
+    srcMat.opacity = isWhite > 0.5 ? 0.65 : 0.88;
+
+    _vA.set(0, -0.5, 0);
+    _vB.set(0, -3.48 + liftY, 0);
+    this.positionBeamBetween(this.nrDownBeam, _vA, _vB, isWhite > 0.5 ? 0.14 : 0.09);
+    const downMat = this.nrDownBeam.material as THREE.MeshBasicMaterial;
+    downMat.color.copy(_colTmp);
+    downMat.opacity = isWhite > 0.5 ? 0.55 : 0.78;
+  }
+
+  // ============================================================================
+  // LAB 8: SOAP BUBBLE THIN-FILM INTERFERENCE (Iridescence + Newton's Black Film)
+  // ============================================================================
+  private buildSoapBubbleLab() {
+    const g = new THREE.Group();
+    const mountMat = this.makeAnodizedBlackMaterial();
+    const brassMat = this.makeSatinBrassMaterial();
+
+    // 1. Heavy vibration-isolation pedestal & solution collection tray
+    const basePlate = new THREE.Mesh(new THREE.CylinderGeometry(3.6, 3.8, 0.44, 36), mountMat);
+    basePlate.position.set(0, -4.18, 0);
+    g.add(basePlate);
+
+    const petriTray = new THREE.Mesh(
+      new THREE.CylinderGeometry(3.2, 3.3, 0.28, 36),
+      new THREE.MeshStandardMaterial({
+        color: '#131B2A',
+        roughness: 0.35,
+        metalness: 0.6,
+      }),
+    );
+    petriTray.position.set(0, -3.85, 0);
+    g.add(petriTray);
+
+    const trayRim = new THREE.Mesh(new THREE.TorusGeometry(3.25, 0.06, 12, 48), brassMat);
+    trayRim.rotation.x = Math.PI / 2;
+    trayRim.position.set(0, -3.71, 0);
+    g.add(trayRim);
+
+    const liquidMesh = new THREE.Mesh(
+      new THREE.CircleGeometry(3.15, 36),
+      new THREE.MeshStandardMaterial({
+        color: '#38BDF8',
+        roughness: 0.12,
+        metalness: 0.3,
+        transparent: true,
+        opacity: 0.65,
+      }),
+    );
+    liquidMesh.rotation.x = -Math.PI / 2;
+    liquidMesh.position.set(0, -3.7, 0);
+    g.add(liquidMesh);
+
+    const verticalPost = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.3, 2.2, 16), mountMat);
+    verticalPost.position.set(0, -2.7, 0);
+    g.add(verticalPost);
+
+    const bubbleRing = new THREE.Mesh(new THREE.TorusGeometry(2.35, 0.08, 14, 48), brassMat);
+    bubbleRing.rotation.x = Math.PI / 2;
+    bubbleRing.position.set(0, -1.6, 0);
+    g.add(bubbleRing);
+
+    // 2. Soap Bubble 3D Sphere with custom GLSL thin-film iridescence shader
+    this.sbBubbleMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0.0 },
+        uBaseThickness: { value: 340.0 },
+        uGravityDrain: { value: 0.55 },
+        uSoapIndex: { value: 1.34 },
+        uMarangoniSpeed: { value: 0.4 },
+      },
+      vertexShader: /* glsl */ `
+        varying vec3 vWorldPosition;
+        varying vec3 vNormal;
+        varying vec2 vUv;
+
+        void main() {
+          vUv = uv;
+          vNormal = normalize(normalMatrix * normal);
+          vec4 worldPos = modelMatrix * vec4(position, 1.0);
+          vWorldPosition = worldPos.xyz;
+          gl_Position = projectionMatrix * viewMatrix * worldPos;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uTime;
+        uniform float uBaseThickness;
+        uniform float uGravityDrain;
+        uniform float uSoapIndex;
+        uniform float uMarangoniSpeed;
+
+        varying vec3 vWorldPosition;
+        varying vec3 vNormal;
+        varying vec2 vUv;
+
+        void main() {
+          vec3 viewDir = normalize(cameraPosition - vWorldPosition);
+          vec3 n = normalize(vNormal);
+          if (dot(viewDir, n) < 0.0) {
+            n = -n;
+          }
+
+          float cosThetaI = max(0.01, dot(n, viewDir));
+          float sin2I = 1.0 - cosThetaI * cosThetaI;
+          float sin2T = sin2I / (uSoapIndex * uSoapIndex);
+          float cosThetaT = sqrt(max(0.0, 1.0 - sin2T));
+
+          float normY = clamp((vWorldPosition.y - 0.5) / 2.65, -1.0, 1.0);
+          float tY = (normY + 1.0) * 0.5;
+
+          float topD = max(10.0, uBaseThickness * max(0.02, 1.0 - uGravityDrain * 0.92));
+          float botD = uBaseThickness * (1.0 + uGravityDrain * 0.85);
+          float dGrad = mix(botD, topD, pow(tY, 1.35));
+
+          float phi = atan(vWorldPosition.z, vWorldPosition.x);
+          float speed = uMarangoniSpeed * 1.5;
+          float swirl = sin(3.0 * phi + 2.4 * normY + uTime * speed)
+                      + 0.55 * cos(5.0 * phi - 1.8 * normY + uTime * speed * 1.4);
+          float dEff = max(5.0, dGrad + swirl * 36.0 * (uMarangoniSpeed / 0.5));
+
+          float phaseR = (2.0 * 3.14159265 * uSoapIndex * dEff * cosThetaT) / 645.0;
+          float phaseG = (2.0 * 3.14159265 * uSoapIndex * dEff * cosThetaT) / 530.0;
+          float phaseB = (2.0 * 3.14159265 * uSoapIndex * dEff * cosThetaT) / 460.0;
+
+          float iridR = sin(phaseR) * sin(phaseR);
+          float iridG = sin(phaseG) * sin(phaseG);
+          float iridB = sin(phaseB) * sin(phaseB);
+
+          vec3 iridColor = vec3(iridR, iridG, iridB);
+
+          if (dEff > 800.0) {
+            float thickWash = clamp((dEff - 800.0) / 400.0, 0.0, 1.0);
+            iridColor = mix(iridColor, vec3(0.82, 0.84, 0.88), thickWash * 0.65);
+          }
+
+          float blackFilmFactor = smoothstep(12.0, 35.0, dEff);
+          iridColor *= blackFilmFactor;
+
+          float fresnel = 0.04 + 0.96 * pow(1.0 - cosThetaI, 4.0);
+          vec3 glintColor = vec3(1.0, 0.98, 0.94) * pow(1.0 - cosThetaI, 6.0) * 0.65;
+
+          vec3 finalColor = iridColor * 0.88 + glintColor;
+
+          float alpha = mix(0.18, 0.72, fresnel);
+          alpha = mix(0.08, alpha, blackFilmFactor * 0.75 + 0.25);
+
+          gl_FragColor = vec4(finalColor, alpha);
+        }
+      `,
+      transparent: true,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+
+    const bubbleGeo = new THREE.SphereGeometry(2.65, 64, 48);
+    this.sbBubbleMesh = new THREE.Mesh(bubbleGeo, this.sbBubbleMat);
+    this.sbBubbleMesh.position.set(0, 0.5, 0);
+    this.sbBubbleMesh.renderOrder = 4;
+    g.add(this.sbBubbleMesh);
+
+    const glowRim = new THREE.Mesh(
+      new THREE.TorusGeometry(2.66, 0.015, 12, 64),
+      new THREE.MeshBasicMaterial({
+        color: '#E0F2FE',
+        transparent: true,
+        opacity: 0.35,
+        depthWrite: false,
+      }),
+    );
+    glowRim.position.copy(this.sbBubbleMesh.position);
+    g.add(glowRim);
+
+    this.createHitProxy(
+      g,
+      'bubble-film',
+      'soap-bubble',
+      '肥皂泡纳米薄膜',
+      '调节基准膜厚 d₀ 与重力排液梯度',
+      ['baseThickness', 'gravityDrain'],
+      [5.6, 5.6, 5.6],
+      [0, 0.5, 0],
+    );
+    this.createHitProxy(
+      g,
+      'liquid-solution',
+      'soap-bubble',
+      '皂液配方与流变',
+      '调节皂液折射率与马兰戈尼涡流速度',
+      ['soapIndex', 'marangoniSpeed'],
+      [6.8, 1.8, 6.8],
+      [0, -3.8, 0],
+    );
+
+    this.registerLab('soap-bubble', g);
+  }
+
+  private updateSoapBubbleLab(params: LabParamValues, elapsed: number) {
+    const baseThickness = params.baseThickness ?? 340;
+    const gravityDrain = (params.gravityDrain ?? 55) / 100;
+    const soapIndex = params.soapIndex ?? 1.34;
+    const marangoniSpeed = (params.marangoniSpeed ?? 40) / 100;
+
+    this.sbBubbleMat.uniforms.uTime.value = elapsed;
+    this.sbBubbleMat.uniforms.uBaseThickness.value = baseThickness;
+    this.sbBubbleMat.uniforms.uGravityDrain.value = gravityDrain;
+    this.sbBubbleMat.uniforms.uSoapIndex.value = soapIndex;
+    this.sbBubbleMat.uniforms.uMarangoniSpeed.value = marangoniSpeed;
+  }
+
+  // ============================================================================
+  // LAB 9: COMPOUND MICROSCOPE IMAGING & ABBE LIMIT (Precision Bench + Realtime Eyepiece FOV)
+  // ============================================================================
+  private buildMicroscopeLab() {
+    const g = new THREE.Group();
+    const mountMat = this.makeAnodizedBlackMaterial();
+    const brassMat = this.makeSatinBrassMaterial();
+
+    // 1. Dovetail optical bench rail running horizontally along X (-7.6 to +7.6)
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(15.2, 0.32, 1.6), mountMat);
+    rail.position.set(0, -3.95, 0);
+    g.add(rail);
+
+    const railTrim = new THREE.LineSegments(
+      new THREE.EdgesGeometry(new THREE.BoxGeometry(15.22, 0.33, 1.62)),
+      new THREE.LineBasicMaterial({ color: '#8FA2BE', transparent: true, opacity: 0.35 }),
+    );
+    railTrim.position.copy(rail.position);
+    g.add(railTrim);
+
+    // 2. Köhler Lamp housing & Collector lens on left (x = -7.0 to -5.6)
+    const lampBody = new THREE.Mesh(new THREE.CylinderGeometry(0.72, 0.82, 1.8, 24), mountMat);
+    lampBody.rotation.z = Math.PI / 2;
+    lampBody.position.set(-6.6, 0, 0);
+    const lampRim = new THREE.Mesh(new THREE.TorusGeometry(0.72, 0.05, 12, 32), brassMat);
+    lampRim.rotation.y = Math.PI / 2;
+    lampRim.position.set(-5.7, 0, 0);
+    const lampPost = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.28, 3.8, 16), mountMat);
+    lampPost.position.set(-6.6, -2.0, 0);
+    g.add(lampBody, lampRim, lampPost);
+
+    // 3. Substage Condenser assembly with iris diaphragm (x = -4.8)
+    const condenser = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.68, 1.1, 24), mountMat);
+    condenser.rotation.z = Math.PI / 2;
+    condenser.position.set(-4.8, 0, 0);
+    const irisRing = new THREE.Mesh(new THREE.TorusGeometry(0.68, 0.05, 12, 32), brassMat);
+    irisRing.rotation.y = Math.PI / 2;
+    irisRing.position.set(-4.25, 0, 0);
+    const condPost = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.28, 3.8, 16), mountMat);
+    condPost.position.set(-4.8, -2.0, 0);
+    g.add(condenser, irisRing, condPost);
+
+    // 4. Precision Mechanical Specimen Stage & Slide (x = -3.2)
+    this.cmStageGroup = new THREE.Group();
+    this.cmStageGroup.position.set(-3.2, 0, 0);
+
+    const stagePlates = new THREE.Mesh(new THREE.BoxGeometry(0.24, 3.2, 3.2), mountMat);
+    this.cmStageGroup.add(stagePlates);
+
+    const stageAperture = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.48, 0.48, 0.26, 24),
+      new THREE.MeshBasicMaterial({ color: '#0A0F1D' }),
+    );
+    stageAperture.rotation.z = Math.PI / 2;
+    this.cmStageGroup.add(stageAperture);
+
+    // Glass specimen slide with diatom specimen
+    const slide = new THREE.Mesh(new THREE.BoxGeometry(0.06, 2.2, 1.4), this.makeOpticalGlassMaterial('#93C5FD', 0.28));
+    slide.position.set(0.14, 0, 0);
+    this.cmStageGroup.add(slide);
+
+    // Illuminated specimen spot on slide
+    this.cmSlideSpotMesh = new THREE.Mesh(
+      new THREE.CircleGeometry(0.28, 24),
+      new THREE.MeshBasicMaterial({ color: '#22D3EE', transparent: true, opacity: 0.85, side: THREE.DoubleSide }),
+    );
+    this.cmSlideSpotMesh.rotation.y = -Math.PI / 2;
+    this.cmSlideSpotMesh.position.set(0.18, 0, 0);
+    this.cmStageGroup.add(this.cmSlideSpotMesh);
+
+    // Stage micrometer dual vernier fine-focus knobs at bottom
+    const knobL = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.38, 0.32, 24), brassMat);
+    knobL.rotation.x = Math.PI / 2;
+    knobL.position.set(0, -1.7, 1.7);
+    const knobR = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.38, 0.32, 24), brassMat);
+    knobR.rotation.x = Math.PI / 2;
+    knobR.position.set(0, -1.7, -1.7);
+    const stagePost = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.34, 2.2, 16), mountMat);
+    stagePost.position.set(0, -2.8, 0);
+    this.cmStageGroup.add(knobL, knobR, stagePost);
+    g.add(this.cmStageGroup);
+
+    // 5. Objective Lens Rotating Nosepiece Turret (x = -1.4)
+    const turretGroup = new THREE.Group();
+    turretGroup.position.set(-1.4, 0, 0);
+    const turretHub = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 1.35, 0.44, 32), mountMat);
+    turretHub.rotation.z = Math.PI / 2;
+    turretGroup.add(turretHub);
+
+    // 3 objective lens barrels with DIN color bands (10x yellow, 40x blue, 100x white)
+    const objSpecs = [
+      { mag: 10, color: '#EAB308', ang: 0 },
+      { mag: 40, color: '#3B82F6', ang: (Math.PI * 2) / 3 },
+      { mag: 100, color: '#F8FAFC', ang: (Math.PI * 4) / 3 },
+    ];
+    for (const spec of objSpecs) {
+      const objBarrel = new THREE.Group();
+      objBarrel.position.set(-0.55, Math.sin(spec.ang) * 0.72, Math.cos(spec.ang) * 0.72);
+      const bMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.34, 1.1, 20), mountMat);
+      bMesh.rotation.z = Math.PI / 2;
+      const bBand = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.04, 10, 24), new THREE.MeshBasicMaterial({ color: spec.color }));
+      bBand.rotation.y = Math.PI / 2;
+      bBand.position.set(0.15, 0, 0);
+      objBarrel.add(bMesh, bBand);
+      turretGroup.add(objBarrel);
+    }
+    const turretPost = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.32, 3.8, 16), mountMat);
+    turretPost.position.set(0, -2.0, 0);
+    turretGroup.add(turretPost);
+    g.add(turretGroup);
+
+    // 6. Suspended Intermediate Real Image Plane (x = 1.6)
+    const interFrame = new THREE.Mesh(
+      new THREE.RingGeometry(1.28, 1.38, 36),
+      new THREE.MeshBasicMaterial({ color: '#D8B675', transparent: true, opacity: 0.65, side: THREE.DoubleSide }),
+    );
+    interFrame.rotation.y = -Math.PI / 2;
+    interFrame.position.set(1.6, 0, 0);
+    g.add(interFrame);
+
+    this.cmInterImageMesh = new THREE.Mesh(
+      new THREE.CircleGeometry(1.26, 36),
+      new THREE.MeshBasicMaterial({
+        color: '#22D3EE',
+        transparent: true,
+        opacity: 0.28,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    this.cmInterImageMesh.rotation.y = -Math.PI / 2;
+    this.cmInterImageMesh.position.set(1.605, 0, 0);
+    g.add(this.cmInterImageMesh);
+
+    // 7. Eyepiece / Ocular tube (x = 3.6)
+    const ocular = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.68, 2.4, 24), mountMat);
+    ocular.rotation.z = Math.PI / 2;
+    ocular.position.set(3.6, 0, 0);
+    const ocularRim = new THREE.Mesh(new THREE.TorusGeometry(0.56, 0.06, 12, 32), brassMat);
+    ocularRim.rotation.y = Math.PI / 2;
+    ocularRim.position.set(4.8, 0, 0);
+    const ocularPost = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.28, 3.8, 16), mountMat);
+    ocularPost.position.set(3.6, -2.0, 0);
+    g.add(ocular, ocularRim, ocularPost);
+
+    // 8. Round Eyepiece FOV High-Resolution Observation Display at x = 7.0 (facing slightly towards camera)
+    const screenGroup = new THREE.Group();
+    screenGroup.position.set(7.0, 0, 0);
+
+    const screenHousing = new THREE.Mesh(new THREE.CylinderGeometry(2.35, 2.45, 0.42, 48), mountMat);
+    screenHousing.rotation.z = Math.PI / 2;
+    screenGroup.add(screenHousing);
+
+    const screenBezel = new THREE.Mesh(new THREE.TorusGeometry(2.35, 0.08, 14, 48), brassMat);
+    screenBezel.rotation.y = Math.PI / 2;
+    screenGroup.add(screenBezel);
+
+    const screenPost = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.34, 3.8, 16), mountMat);
+    screenPost.position.set(0, -2.0, 0);
+    screenGroup.add(screenPost);
+
+    // Dynamic 512x512 Canvas Texture for microscopic specimen view
+    this.cmScreenCanvas = document.createElement('canvas');
+    this.cmScreenCanvas.width = 512;
+    this.cmScreenCanvas.height = 512;
+    this.cmScreenCtx = this.cmScreenCanvas.getContext('2d')!;
+
+    this.cmScreenTex = new THREE.CanvasTexture(this.cmScreenCanvas);
+    this.cmScreenTex.colorSpace = THREE.SRGBColorSpace;
+    this.cmScreenTex.anisotropy = 4;
+
+    const screenGeo = new THREE.CircleGeometry(2.28, 48);
+    const screenMat = new THREE.MeshBasicMaterial({
+      map: this.cmScreenTex,
+      side: THREE.DoubleSide,
+    });
+    this.cmScreenMesh = new THREE.Mesh(screenGeo, screenMat);
+    this.cmScreenMesh.rotation.y = -Math.PI / 2;
+    this.cmScreenMesh.position.set(-0.21, 0, 0);
+    screenGroup.add(this.cmScreenMesh);
+    g.add(screenGroup);
+
+    // 9. Precision ray tracing lines connecting the entire optical train
+    const rayLineCount = 18;
+    this.cmRayGeo = new THREE.BufferGeometry();
+    this.cmRayGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(rayLineCount * 2 * 3), 3));
+    this.cmRayLines = new THREE.LineSegments(
+      this.cmRayGeo,
+      new THREE.LineBasicMaterial({
+        color: '#38BDF8',
+        transparent: true,
+        opacity: 0.58,
+        depthWrite: false,
+      }),
+    );
+    g.add(this.cmRayLines);
+
+    // 10. Interactive raycast hit proxies
+    this.createHitProxy(
+      g,
+      'micro-stage',
+      'compound-microscope',
+      '载物台微调焦机构',
+      '微调物距合焦与离焦状态',
+      ['stageFocus'],
+      [3.0, 4.2, 3.5],
+      [-3.2, 0, 0],
+    );
+    this.createHitProxy(
+      g,
+      'objective-lens',
+      'compound-microscope',
+      '显微物镜转换器',
+      '切换标称倍率与数值孔径 NA',
+      ['numericalAperture', 'objectiveMag'],
+      [3.2, 3.8, 3.8],
+      [-1.4, 0, 0],
+    );
+    this.createHitProxy(
+      g,
+      'light-source',
+      'compound-microscope',
+      '柯勒照明聚光光源',
+      '调节照明波长 λ 验证阿贝极限',
+      ['wavelength'],
+      [3.4, 3.4, 3.4],
+      [-6.6, 0, 0],
+    );
+    this.createHitProxy(
+      g,
+      'eyepiece-screen',
+      'compound-microscope',
+      '目镜视野高清监视屏',
+      '观察标本像、阿贝分辨双线与失焦弥散',
+      ['stageFocus', 'numericalAperture'],
+      [3.2, 5.0, 5.0],
+      [7.0, 0, 0],
+    );
+
+    this.registerLab('compound-microscope', g);
+  }
+
+  private renderMicroscopeScreen(
+    focus: number,
+    na: number,
+    mag: number,
+    wavelength: number,
+  ) {
+    const ctx = this.cmScreenCtx;
+    if (!ctx) return;
+    const w = 512;
+    const h = 512;
+    const cx = w / 2;
+    const cy = h / 2;
+    const rAperture = 236;
+
+    ctx.clearRect(0, 0, w, h);
+
+    // Outer dark bezel background
+    ctx.fillStyle = '#060A14';
+    ctx.fillRect(0, 0, w, h);
+
+    // Circular microscopic aperture clipping path
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, rAperture, 0, Math.PI * 2);
+    ctx.clip();
+
+    // Microscopic brightfield illuminated background tint based on wavelength
+    const waveHex = wavelengthToHex(wavelength);
+    const bgGrad = ctx.createRadialGradient(cx, cy, 30, cx, cy, rAperture);
+    bgGrad.addColorStop(0, '#FFFFFF');
+    bgGrad.addColorStop(0.35, waveHex);
+    bgGrad.addColorStop(0.85, '#0E1726');
+    bgGrad.addColorStop(1, '#050811');
+    ctx.fillStyle = bgGrad;
+    ctx.globalAlpha = 0.88;
+    ctx.fillRect(0, 0, w, h);
+    ctx.globalAlpha = 1.0;
+
+    // Defocus blur application
+    const blurPx = Math.abs(focus) * 14.0;
+    ctx.filter = blurPx > 0.15 ? `blur(${blurPx.toFixed(1)}px)` : 'none';
+
+    // 1. Draw Inverted Test Specimen "F" (real inverted intermediate image scaled by magnification)
+    ctx.save();
+    ctx.translate(cx - 36, cy);
+    ctx.rotate(Math.PI); // Inverted by microscope optics!
+    const scale = (mag / 40) * 1.15;
+    ctx.scale(scale, scale);
+
+    ctx.fillStyle = '#0B132B';
+    ctx.strokeStyle = '#F5D38E';
+    ctx.lineWidth = 1.5;
+
+    // Letter "F" geometry
+    ctx.beginPath();
+    ctx.rect(-10, -32, 10, 64); // vertical stem
+    ctx.rect(0, -32, 28, 10);   // top arm
+    ctx.rect(0, -8, 18, 9);     // middle arm
+    ctx.fill();
+    ctx.stroke();
+
+    // Cellular nucleus micro-organelles around the specimen
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.45)';
+    for (let i = 0; i < 6; i++) {
+      const ox = Math.sin(i * 1.2) * 45;
+      const oy = Math.cos(i * 1.4) * 45;
+      ctx.beginPath();
+      ctx.arc(ox, oy, 7 + (i % 3) * 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // 2. Abbe Diffraction Resolution Test: Twin Diatom Micro-Lines (spacing = 0.55 μm)
+    // d_min = 0.61 * lambda / NA (in micrometers)
+    const dMinUm = (0.61 * (wavelength * 1e-3)) / Math.max(0.1, na);
+    const isResolved = dMinUm <= 0.58;
+    const isMarginal = !isResolved && dMinUm <= 0.72;
+
+    ctx.save();
+    ctx.translate(cx + 64, cy);
+    const lineSpacingPx = 18 * (mag / 40);
+
+    if (isResolved) {
+      // TWO CLEARLY RESOLVED TWIN PARALLEL MICRO-LINES WITH SHARP DARK DIP BETWEEN THEM
+      ctx.fillStyle = '#020617';
+      ctx.fillRect(-lineSpacingPx * 0.5 - 2.5, -48, 5, 96);
+      ctx.fillRect(lineSpacingPx * 0.5 - 2.5, -48, 5, 96);
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.85)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(-lineSpacingPx * 0.5 - 2.5, -48, 5, 96);
+      ctx.strokeRect(lineSpacingPx * 0.5 - 2.5, -48, 5, 96);
+    } else if (isMarginal) {
+      // MARGINALLY RESOLVED (RAYLEIGH LIMIT): LOW CONTRAST MERGING
+      ctx.fillStyle = 'rgba(2, 6, 23, 0.72)';
+      ctx.fillRect(-lineSpacingPx * 0.5 - 4, -48, lineSpacingPx + 8, 96);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.18)';
+      ctx.fillRect(-1.5, -46, 3, 92);
+    } else {
+      // COMPLETELY UNRESOLVED: DIFFRACTION DISCS BLUR INTO SINGLE DIFFUSE SMEAR
+      ctx.fillStyle = 'rgba(2, 6, 23, 0.82)';
+      ctx.beginPath();
+      ctx.roundRect(-lineSpacingPx * 0.7, -48, lineSpacingPx * 1.4, 96, 14);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    ctx.restore(); // restore clipping
+
+    // 3. Precision Eyepiece Reticle & Metric Micrometer Scale (drawn with NO blur!)
+    ctx.filter = 'none';
+
+    // Circular field rim
+    ctx.strokeStyle = 'rgba(245, 211, 142, 0.42)';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(cx, cy, rAperture, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Concentric reticle rings
+    ctx.strokeStyle = 'rgba(186, 214, 248, 0.22)';
+    ctx.lineWidth = 1;
+    for (const r of [80, 160]) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Crosshairs with micrometer division ticks
+    ctx.beginPath();
+    ctx.moveTo(cx - rAperture + 12, cy);
+    ctx.lineTo(cx + rAperture - 12, cy);
+    ctx.moveTo(cx, cy - rAperture + 12);
+    ctx.lineTo(cx, cy + rAperture - 12);
+    ctx.stroke();
+
+    // 100-division micrometer tick marks along horizontal axis
+    for (let x = cx - 180; x <= cx + 180; x += 18) {
+      const isMajor = Math.round((x - cx) / 18) % 5 === 0;
+      const tickH = isMajor ? 8 : 4;
+      ctx.beginPath();
+      ctx.moveTo(x, cy - tickH);
+      ctx.lineTo(x, cy + tickH);
+      ctx.stroke();
+    }
+
+    // 4. Live Optical Spec HUD Badges on screen
+    ctx.font = 'bold 12px monospace';
+    ctx.fillStyle = '#F5D38E';
+    ctx.fillText(`${mag * 10}×`, 32, 44);
+    ctx.font = '11px sans-serif';
+    ctx.fillStyle = '#C8E0FA';
+    ctx.fillText(`NA ${na.toFixed(2)} · λ ${wavelength}nm`, 32, 62);
+    ctx.fillText(`阿贝极限 d_min = ${dMinUm.toFixed(2)} μm`, 32, 80);
+
+    const resLabel = isResolved ? '双纹已分辨 (0.55μm)' : isMarginal ? '临界分辨' : '衍射重叠 (未分辨)';
+    ctx.fillStyle = isResolved ? '#34D399' : isMarginal ? '#FBBF24' : '#F87171';
+    ctx.fillText(`[ ${resLabel} ]`, 32, 98);
+
+    if (Math.abs(focus) > 0.05) {
+      ctx.fillStyle = '#FB923C';
+      ctx.fillText(`离焦 ${focus >= 0 ? '+' : ''}${focus.toFixed(2)} mm`, 32, 116);
+    } else {
+      ctx.fillStyle = '#38BDF8';
+      ctx.fillText('最佳焦平面 (合焦)', 32, 116);
+    }
+
+    this.cmScreenTex.needsUpdate = true;
+  }
+
+  private updateMicroscopeLab(params: LabParamValues, elapsed: number) {
+    const focus = params.stageFocus ?? 0.0;
+    const mag = params.objectiveMag ?? 40;
+    const na = params.numericalAperture ?? 0.65;
+    const wavelength = params.wavelength ?? 535;
+
+    _colTmp.set(wavelengthToHex(wavelength));
+
+    // Move specimen stage slightly along X based on focus offset (-1.0..+1.0 mm -> -0.42..+0.42 3D units)
+    const stageShiftX = (focus / 1.0) * 0.42;
+    this.cmStageGroup.position.set(-3.2 + stageShiftX, 0, 0);
+
+    const spotMat = this.cmSlideSpotMesh.material as THREE.MeshBasicMaterial;
+    spotMat.color.copy(_colTmp);
+    spotMat.opacity = 0.75 + Math.sin(elapsed * 4.0) * 0.12;
+
+    const interMat = this.cmInterImageMesh.material as THREE.MeshBasicMaterial;
+    interMat.color.copy(_colTmp);
+    interMat.opacity = 0.28 + Math.cos(elapsed * 3.5) * 0.08;
+
+    // Render 512x512 microscopic observation screen
+    this.renderMicroscopeScreen(focus, na, mag, wavelength);
+
+    // Update ray tracing path lines
+    const pos = this.cmRayGeo.getAttribute('position') as THREE.BufferAttribute;
+    const stageX = -3.2 + stageShiftX;
+    const rays = [
+      // Lamp to Condenser
+      [-5.7, 0.35, 0, -4.8, 0.45, 0],
+      [-5.7, -0.35, 0, -4.8, -0.45, 0],
+      // Condenser to Slide
+      [-4.2, 0.45, 0, stageX + 0.14, 0.25, 0],
+      [-4.2, -0.45, 0, stageX + 0.14, -0.25, 0],
+      // Slide to Objective
+      [stageX + 0.18, 0.25, 0, -1.4, 0.62, 0],
+      [stageX + 0.18, -0.25, 0, -1.4, -0.62, 0],
+      // Objective to Intermediate Real Image
+      [-1.4, 0.62, 0, 1.6, -0.85, 0],
+      [-1.4, -0.62, 0, 1.6, 0.85, 0],
+      // Intermediate Image to Eyepiece
+      [1.6, -0.85, 0, 3.6, -0.35, 0],
+      [1.6, 0.85, 0, 3.6, 0.35, 0],
+      // Eyepiece to Monitor Screen
+      [4.8, -0.35, 0, 6.8, -1.8, 0],
+      [4.8, 0.35, 0, 6.8, 1.8, 0],
+    ];
+
+    let ptr = 0;
+    for (let r = 0; r < rays.length; r++) {
+      pos.setXYZ(ptr++, rays[r][0], rays[r][1], rays[r][2]);
+      pos.setXYZ(ptr++, rays[r][3], rays[r][4], rays[r][5]);
+    }
+    pos.needsUpdate = true;
+    (this.cmRayLines.material as THREE.LineBasicMaterial).color.copy(_colTmp);
+  }
+
   public update(
     visible: boolean,
     experimentId: LabExperimentId,
@@ -2308,16 +3486,21 @@ export class OpticsLab3D {
     elapsed: number,
   ) {
     this.root.visible = visible;
-    if (!visible) return;
+    if (!visible) {
+      this.hoverReticleBox.visible = false;
+      for (const grp of this.labGroups.values()) {
+        if (grp) grp.visible = false;
+      }
+      this.activeId = null;
+      return;
+    }
 
     if (this.activeId !== experimentId) {
-      if (this.activeId) {
-        const prev = this.labGroups.get(this.activeId);
-        if (prev) prev.visible = false;
+      for (const [id, grp] of this.labGroups.entries()) {
+        if (grp) grp.visible = id === experimentId;
       }
-      const next = this.labGroups.get(experimentId);
-      if (next) next.visible = true;
       this.activeId = experimentId;
+      this.setHoveredPart(null);
     }
 
     switch (experimentId) {
@@ -2326,18 +3509,12 @@ export class OpticsLab3D {
         break;
       case 'double-slit':
         this.updateDoubleSlitLab(params, elapsed);
-        if (this.dsScreenHitMesh) {
-          this.dsScreenHitMesh.position.x = this.dsScreenGroup.position.x;
-        }
         break;
       case 'einstein-photoelectric':
         this.updatePhotoelectricLab(params, elapsed);
         break;
       case 'michelson-interferometer':
         this.updateMichelsonLab(params);
-        if (this.miMirrorHitMesh) {
-          this.miMirrorHitMesh.position.x = this.miMovableMirrorGroup.position.x;
-        }
         break;
       case 'fiber-optic':
         this.updateFiberOpticLab(params, elapsed);
@@ -2345,29 +3522,22 @@ export class OpticsLab3D {
       case 'ruby-laser':
         this.updateRubyLaserLab(params, elapsed);
         break;
-      case 'malus-polarization':
-      case 'bohr-quantum':
-      case 'optical-tweezers':
-      case 'geometric-lens':
-        this.extraLabs.update(experimentId, params, elapsed);
+      case 'newtons-rings':
+        this.updateNewtonsRingsLab(params);
         break;
-    }
-
-    if (this.hoveredPartId) {
-      const target = this.hitMeshByPartId.get(this.hoveredPartId);
-      if (target && target.parent?.visible) {
-        this.hoverHaloMesh.position.copy(target.position);
-        this.hoverHaloMat.opacity = 0.62 + 0.28 * Math.sin(elapsed * 5.2);
-        this.hoverHaloMesh.visible = true;
-      } else {
-        this.hoverHaloMesh.visible = false;
-      }
+      case 'soap-bubble':
+        this.updateSoapBubbleLab(params, elapsed);
+        break;
+      case 'compound-microscope':
+        this.updateMicroscopeLab(params, elapsed);
+        break;
     }
   }
 
   public dispose() {
     this.breadboardTex?.dispose();
     this.breadboardTex = null;
+    this.cmScreenTex?.dispose();
     this.root.traverse((obj) => {
       if (obj instanceof THREE.Mesh || obj instanceof THREE.Line || obj instanceof THREE.LineSegments) {
         obj.geometry.dispose();
@@ -2380,3 +3550,4 @@ export class OpticsLab3D {
     });
   }
 }
+

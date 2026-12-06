@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Bot, Compass } from 'lucide-react';
 import {
   BGM_DEFAULT_DURATION,
   OPTICS_SCIENTISTS,
   getActiveCue,
   getScientistById,
+  getScientistDedicatedLab,
   type OpticsScientist,
 } from './data/opticsScientists';
 import { BgmEngine } from './audio/bgmEngine';
@@ -20,9 +20,7 @@ import { ScientistDossierModal } from './components/ScientistDossierModal';
 import { DirectoryDrawer } from './components/DirectoryDrawer';
 import { IntroCurtain } from './components/IntroCurtain';
 import { FinaleTitleOverlay } from './components/FinaleTitleOverlay';
-import { OpticsLabOverlay, type ActiveLabPartPopup } from './components/OpticsLabOverlay';
-import { AiExploreDrawer } from './components/AiExploreDrawer';
-import { LearningPathModal } from './components/LearningPathModal';
+import { OpticsLabOverlay, type DirectTuneTargetInfo } from './components/OpticsLabOverlay';
 import {
   computeLabMetrics,
   getAllDefaultLabParams,
@@ -31,10 +29,7 @@ import {
   type LabExperimentId,
   type LabParamValues,
 } from './data/opticsLabPresets';
-import { getScientist3DLabProfile } from './data/scientist3DLabMap';
 import { exportOpticsPosterPng } from './utils/labMediaExport';
-import { fetchBackendHealth } from './services/aiClient';
-import type { BackendHealthStatus } from './types/aiExplore';
 
 export default function App() {
   const starfieldMountRef = useRef<HTMLDivElement | null>(null);
@@ -57,30 +52,27 @@ export default function App() {
   const [isDirectoryOpen, setIsDirectoryOpen] = useState(false);
   const [selectedScientistId, setSelectedScientistId] = useState<string | null>(null);
   const [webglLost, setWebglLost] = useState(false);
-
-  // AI Tutor Drawer + Learning Path Modal + Backend Health state
-  const [isAiDrawerOpen, setIsAiDrawerOpen] = useState(false);
-  const [aiInitialPrompt, setAiInitialPrompt] = useState<string | null>(null);
-  const [isLearningPathOpen, setIsLearningPathOpen] = useState(false);
-  const [backendHealth, setBackendHealth] = useState<BackendHealthStatus | null>(null);
+  const [isDownloadingStandalone, setIsDownloadingStandalone] = useState(false);
 
   // Interactive 3D Optics Lab Mode state
   const [isLabMode, setIsLabMode] = useState(false);
   const [labExperimentId, setLabExperimentId] = useState<LabExperimentId>('newton-prism');
-  const [activeLabScientistId, setActiveLabScientistId] = useState<string | null>('newton');
   const [labParamsByExp, setLabParamsByExp] = useState<Record<LabExperimentId, LabParamValues>>(
     () => getAllDefaultLabParams(),
   );
-  const [isLabInspectorOpen, setIsLabInspectorOpen] = useState(true);
-  const [hoveredLabPart, setHoveredLabPart] = useState<ActiveLabPartPopup | null>(null);
-  const [activeLabPartPopup, setActiveLabPartPopup] = useState<ActiveLabPartPopup | null>(null);
+  const [isLabInspectorOpen, setIsLabInspectorOpen] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1024 : true,
+  );
+  const [directTuneTarget, setDirectTuneTarget] = useState<DirectTuneTargetInfo | null>(null);
+  const [hoveredLabTarget, setHoveredLabTarget] = useState<DirectTuneTargetInfo | null>(null);
+  const [hoveredLabTargetScreenPos, setHoveredLabTargetScreenPos] = useState<
+    { x: number; y: number } | undefined
+  >(undefined);
   const wasPlayingBeforeLabRef = useRef(false);
 
-  useEffect(() => {
-    void fetchBackendHealth().then((status) => {
-      if (status) setBackendHealth(status);
-    });
-  }, []);
+  const isStandaloneRuntime =
+    typeof window !== 'undefined' &&
+    Boolean((window as unknown as { __OPTICS_STANDALONE__?: boolean }).__OPTICS_STANDALONE__);
 
   const playbackRef = useRef({
     time: 0,
@@ -119,7 +111,7 @@ export default function App() {
     isLabInspectorOpen,
   ]);
 
-  // Initialize BGM audio engine + real-time 3D WebGL optical modeling engine
+  // Initialize unified original-BGM audio engine + real-time 3D WebGL optical modeling engine
   useEffect(() => {
     const mount = starfieldMountRef.current;
     if (!mount) return;
@@ -163,16 +155,18 @@ export default function App() {
         onOrbitOffsetChange: (offset) => {
           setIsOrbitOffset(offset);
         },
-        onHoverLabPart: (part, clientX, clientY) => {
-          setHoveredLabPart(part ? { part, x: clientX, y: clientY } : null);
+        onLabTargetHover: (target, screenPos) => {
+          setHoveredLabTarget(target);
+          setHoveredLabTargetScreenPos(screenPos);
         },
-        onClickLabPart: (part, clientX, clientY) => {
-          setActiveLabPartPopup({ part, x: clientX, y: clientY });
+        onLabTargetClick: (target) => {
+          setDirectTuneTarget(target);
         },
-        onClickLabEmpty: () => {
-          setActiveLabPartPopup(null);
+        onLabCanvasClick: () => {
+          setDirectTuneTarget(null);
         },
         onLabelsFrame: (labels: ProjectedStarLabel[]) => {
+          // Always-front-facing screen-space text projected from 3D world coordinates (zero distortion!)
           for (let i = 0; i < labels.length; i++) {
             const item = labels[i];
             const el = labelElsRef.current[item.id];
@@ -291,8 +285,6 @@ export default function App() {
 
   const handleSelectFromDirectory = useCallback((scientist: OpticsScientist) => {
     setIsDirectoryOpen(false);
-    setHasStarted(true);
-    setIsLabMode(false);
     const bgm = bgmRef.current;
     if (bgm) {
       const targetTime = Math.max(scientist.peakTime, 6.2);
@@ -329,6 +321,7 @@ export default function App() {
     const bgm = bgmRef.current;
     if (bgm) {
       const t = bgm.getCurrentTime();
+      // If the scientist's star trail hasn't emerged yet or we are outside the star-river era, seek cleanly to their milestone
       if (t < Math.max(5.9, scientist.appearTime + 0.6) || t >= 88.64) {
         const targetTime = Math.min(74.8, Math.max(scientist.peakTime + 1.0, 6.2));
         bgm.seek(targetTime);
@@ -339,26 +332,21 @@ export default function App() {
     engineRef.current?.focusOnScientistFootprint(scientist.id);
   }, []);
 
-  const handleOpenLab = useCallback(
-    (targetExp?: LabExperimentId) => {
-      const bgm = bgmRef.current;
-      wasPlayingBeforeLabRef.current = Boolean(hasStarted && bgm && !bgm.isPaused());
-      bgm?.pause();
-      setSelectedScientistId(null);
-      setIsDirectoryOpen(false);
-      if (targetExp) setLabExperimentId(targetExp);
-      setIsLabMode(true);
-      setIsLabInspectorOpen(true);
-      engineRef.current?.resetOrbitView();
-    },
-    [hasStarted],
-  );
+  const handleOpenLab = useCallback(() => {
+    const bgm = bgmRef.current;
+    wasPlayingBeforeLabRef.current = Boolean(hasStarted && bgm && !bgm.isPaused());
+    bgm?.pause();
+    setSelectedScientistId(null);
+    setIsDirectoryOpen(false);
+    setIsLabMode(true);
+    setIsLabInspectorOpen(typeof window !== 'undefined' ? window.innerWidth >= 1024 : true);
+    engineRef.current?.resetOrbitView();
+  }, [hasStarted]);
 
   const handleExitLab = useCallback(async () => {
     setIsLabMode(false);
     setSelectedScientistId(null);
-    setHoveredLabPart(null);
-    setActiveLabPartPopup(null);
+    setDirectTuneTarget(null);
     engineRef.current?.resetOrbitView();
     if (hasStarted && wasPlayingBeforeLabRef.current && bgmRef.current) {
       await bgmRef.current.play();
@@ -368,45 +356,15 @@ export default function App() {
 
   const handleSelectLabExperiment = useCallback((id: LabExperimentId) => {
     setLabExperimentId(id);
-    setActiveLabScientistId(getLabPreset(id).scientistId);
-    setHoveredLabPart(null);
-    setActiveLabPartPopup(null);
+    setDirectTuneTarget(null);
     engineRef.current?.resetOrbitView();
   }, []);
-
-  /** 在 3D 实验台中直接切换至任意一位科学家的专属 3D 实验与经典参数 */
-  const handleSelectScientistLab = useCallback(
-    (scientistId: string) => {
-      const profile = getScientist3DLabProfile(scientistId);
-      const bgm = bgmRef.current;
-      if (!isLabMode) {
-        wasPlayingBeforeLabRef.current = Boolean(hasStarted && bgm && !bgm.isPaused());
-        bgm?.pause();
-      }
-      setSelectedScientistId(null);
-      setIsDirectoryOpen(false);
-      setHoveredLabPart(null);
-      setActiveLabPartPopup(null);
-      setActiveLabScientistId(scientistId);
-      setLabExperimentId(profile.experimentId);
-      setLabParamsByExp((prev) => ({
-        ...prev,
-        [profile.experimentId]: {
-          ...getDefaultLabParams(profile.experimentId),
-          ...profile.params,
-        },
-      }));
-      setIsLabMode(true);
-      setIsLabInspectorOpen(true);
-      engineRef.current?.resetOrbitView();
-    },
-    [hasStarted, isLabMode],
-  );
 
   const handleChangeLabParam = useCallback(
     (key: string, value: number) => {
       setLabParamsByExp((prev) => {
         const current = { ...prev[labExperimentId], [key]: value };
+        // Strictly enforce n2 < n1 for optical fiber total internal reflection
         if (labExperimentId === 'fiber-optic') {
           if (key === 'coreIndex') {
             const maxClad = Number((value - 0.02).toFixed(2));
@@ -423,67 +381,6 @@ export default function App() {
     },
     [labExperimentId],
   );
-
-  /** AI 导师或学习路径一键驱动 3D 实验台与实时参数 */
-  const handleAiApplyLabParams = useCallback(
-    (experimentId: LabExperimentId, nextParams?: LabParamValues) => {
-      const bgm = bgmRef.current;
-      if (!isLabMode) {
-        wasPlayingBeforeLabRef.current = Boolean(hasStarted && bgm && !bgm.isPaused());
-        bgm?.pause();
-      }
-      setSelectedScientistId(null);
-      setIsDirectoryOpen(false);
-      setLabExperimentId(experimentId);
-      setIsLabMode(true);
-      setIsLabInspectorOpen(true);
-      if (nextParams && Object.keys(nextParams).length > 0) {
-        setLabParamsByExp((prev) => {
-          const merged = {
-            ...getDefaultLabParams(experimentId),
-            ...prev[experimentId],
-            ...nextParams,
-          };
-          if (experimentId === 'fiber-optic') {
-            const maxClad = Number(((merged.coreIndex ?? 1.52) - 0.02).toFixed(2));
-            if ((merged.claddingIndex ?? 1.44) > maxClad) {
-              merged.claddingIndex = Math.max(1.2, maxClad);
-            }
-          }
-          return { ...prev, [experimentId]: merged };
-        });
-      }
-      engineRef.current?.resetOrbitView();
-    },
-    [hasStarted, isLabMode],
-  );
-
-  const handleOpenAiTutor = useCallback((prompt?: string) => {
-    if (prompt) {
-      setAiInitialPrompt(prompt);
-    }
-    setIsAiDrawerOpen(true);
-  }, []);
-
-  const handleFocusScientistFromAi = useCallback((scientistId: string) => {
-    const sci = getScientistById(scientistId);
-    if (!sci) return;
-    setIsAiDrawerOpen(false);
-    setHasStarted(true);
-    setIsLabMode(false);
-    const bgm = bgmRef.current;
-    if (bgm) {
-      const targetTime = Math.max(sci.peakTime, 6.2);
-      bgm.seek(targetTime);
-      playbackRef.current.time = targetTime;
-      setCurrentTime(targetTime);
-      bgm.pause();
-    }
-    setSelectedScientistId(sci.id);
-    window.setTimeout(() => {
-      engineRef.current?.focusOnScientist(sci.id);
-    }, 80);
-  }, []);
 
   const handleResetLabParams = useCallback(() => {
     setLabParamsByExp((prev) => ({
@@ -505,11 +402,39 @@ export default function App() {
           preset,
           computed,
           signature,
+          hasEntitlement: true,
         });
       });
     },
     [labExperimentId, labParamsByExp],
   );
+
+  const handleDownloadStandalone = useCallback(async () => {
+    if (isDownloadingStandalone) return;
+    setIsDownloadingStandalone(true);
+    try {
+      const res = await fetch('/optics-stars-standalone.html');
+      if (!res.ok) throw new Error('download failed');
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = '光学群星闪耀时.html';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      window.setTimeout(() => URL.revokeObjectURL(url), 10000);
+    } catch {
+      const a = document.createElement('a');
+      a.href = '/optics-stars-standalone.html';
+      a.download = '光学群星闪耀时.html';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    } finally {
+      setIsDownloadingStandalone(false);
+    }
+  }, [isDownloadingStandalone]);
 
   const handleExploreFreeFromFinale = useCallback(() => {
     const bgm = bgmRef.current;
@@ -529,13 +454,7 @@ export default function App() {
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
 
       if (e.code === 'Escape') {
-        if (activeLabPartPopup) {
-          setActiveLabPartPopup(null);
-        } else if (isLearningPathOpen) {
-          setIsLearningPathOpen(false);
-        } else if (isAiDrawerOpen) {
-          setIsAiDrawerOpen(false);
-        } else if (selectedScientistId) {
+        if (selectedScientistId) {
           setSelectedScientistId(null);
           engineRef.current?.clearScientistFocus();
         } else if (isDirectoryOpen) {
@@ -576,9 +495,6 @@ export default function App() {
   }, [
     hasStarted,
     duration,
-    activeLabPartPopup,
-    isLearningPathOpen,
-    isAiDrawerOpen,
     selectedScientistId,
     isDirectoryOpen,
     isLabMode,
@@ -600,10 +516,12 @@ export default function App() {
 
   return (
     <main className="relative w-screen h-screen overflow-hidden bg-[#020409] text-[#F5F2EB]">
-      {/* Unified True 3D Three.js Modeled Optical Universe Canvas */}
+      {/* Unified True 3D Three.js Modeled Optical Universe Canvas
+          50 Volumetric Glowing Starlight Tubes + 19 True 3D Optical Apparatus Models + UnrealBloom
+          Drag 360° & scroll to zoom smoothly at ANY time without interrupting playback */}
       <div
         ref={starfieldMountRef}
-        aria-label="追光 3D 光学科学家星轨与三维光学实验建模画布"
+        aria-label="3D 光学科学家星轨与三维光学实验建模画布"
         className="fixed inset-0 z-[2] w-full h-full"
       />
 
@@ -622,7 +540,7 @@ export default function App() {
         </div>
       )}
 
-      {/* Always-Front-Facing 3D-to-2D Projected Chinese Serif Star Names */}
+      {/* Always-Front-Facing 3D-to-2D Projected Chinese Serif Star Names (Zero Distortion at Any Angle) */}
       <div className="pointer-events-none fixed inset-0 z-10 overflow-hidden">
         {OPTICS_SCIENTISTS.map((sci) => (
           <button
@@ -640,7 +558,7 @@ export default function App() {
         ))}
       </div>
 
-      {/* Top-Left Editorial Title, Year & Featured Scientist Card */}
+      {/* Top-Left Editorial Title, Year & Featured Scientist Card (Always Front-Facing, Zero Distortion) */}
       <TopLeftHud
         cue={activeCue}
         currentTime={currentTime}
@@ -649,44 +567,23 @@ export default function App() {
         onInspectScientist={handleInspectScientist}
       />
 
-      {/* Top-Right AI Quick Entry Pills & 3D Interaction Guidance */}
+      {/* Quiet Top-Right 3D Interaction Guidance */}
       {hasStarted && !isLabMode && !selectedScientist && (
-        <div className="fixed top-6 right-7 z-20 flex flex-col items-end gap-2">
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => handleOpenAiTutor()}
-              className="inline-flex items-center gap-1.5 rounded-full border border-[#38BDF8]/55 bg-[#071526]/90 px-3.5 py-1.5 text-xs font-semibold tracking-wider text-[#E0F2FE] hover:bg-[#38BDF8]/22 transition-all cursor-pointer shadow-[0_6px_24px_rgba(0,0,0,0.45)]"
-            >
-              <Bot className="w-3.5 h-3.5 text-[#38BDF8]" />
-              <span>AI 追光导师 · 对话调实验</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setIsLearningPathOpen(true)}
-              className="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-[#F5D38E]/45 bg-[#060B16]/88 px-3 py-1.5 text-xs font-medium text-[#FCE3AE] hover:bg-[#F5D38E]/18 transition-all cursor-pointer shadow-[0_6px_24px_rgba(0,0,0,0.45)]"
-            >
-              <Compass className="w-3.5 h-3.5 text-[#F5D38E]" />
-              <span>AI 追光路线</span>
-            </button>
+        <div
+          className={`pointer-events-none fixed top-6 right-7 z-20 text-right star-text-shadow transition-opacity duration-500 hidden md:block ${
+            isOrbitOffset ? 'opacity-90' : 'opacity-72'
+          }`}
+        >
+          <div className="text-[11px] font-medium tracking-[0.12em] text-[#F5D38E]/90">
+            {isOrbitOffset ? '3D 自由环视中 · 双击画面或按 R 归位' : '实时 3D 光学建模 · 拖拽旋转不影响播放'}
           </div>
-
-          <div
-            className={`pointer-events-none text-right star-text-shadow transition-opacity duration-500 hidden md:block ${
-              isOrbitOffset ? 'opacity-90' : 'opacity-72'
-            }`}
-          >
-            <div className="text-[11px] font-medium tracking-[0.12em] text-[#F5D38E]/90">
-              {isOrbitOffset ? '3D 自由环视中 · 双击画面或按 R 归位' : '实时 3D 光学建模 · 拖拽旋转不影响播放'}
-            </div>
-            <div className="mt-0.5 text-[11px] text-[#BEB7AA]">
-              点击任意星核查阅科学家档案与知乎社区思辨对照
-            </div>
+          <div className="mt-0.5 text-[11px] text-[#BEB7AA]">
+            左键拖拽 360° 立体旋转 · 滚轮缩放 · 点击星核或姓名查阅详情
           </div>
         </div>
       )}
 
-      {/* Bottom Narrative Subtitle */}
+      {/* Bottom Narrative Subtitle (Always Front-Facing, Zero Distortion) */}
       <SubtitleBar
         text={activeCue.subtitle}
         visible={
@@ -698,7 +595,7 @@ export default function App() {
         dockCollapsed={isDockCollapsed}
       />
 
-      {/* Gravitational Lensing Frontier Questions & Rainbow Halo Finale Title */}
+      {/* Gravitational Lensing Frontier Questions & Rainbow Halo Finale Title (Always Front-Facing) */}
       <FinaleTitleOverlay
         phenomenon={activeCue.phenomenon}
         localTime={Math.max(0, currentTime - activeCue.startTime)}
@@ -706,8 +603,7 @@ export default function App() {
         showActions={showFinaleActions}
         onReplay={handleReplay}
         onExploreFree={handleExploreFreeFromFinale}
-        onOpenLab={() => handleOpenLab()}
-        onOpenAiTutor={() => handleOpenAiTutor()}
+        onOpenLab={handleOpenLab}
       />
 
       {/* Unified Collapsible Bottom Control Dock */}
@@ -723,6 +619,8 @@ export default function App() {
           showPhenomena={showPhenomena}
           isCollapsed={isDockCollapsed}
           scientistCount={OPTICS_SCIENTISTS.length}
+          showDownloadStandalone={!isStandaloneRuntime}
+          isDownloadingStandalone={isDownloadingStandalone}
           onTogglePlay={handleTogglePlay}
           onReplay={handleReplay}
           onSeek={handleSeek}
@@ -732,10 +630,9 @@ export default function App() {
           onToggleSpectralMode={() => setSpectralMode((v) => !v)}
           onTogglePhenomena={() => setShowPhenomena((v) => !v)}
           onOpenDirectory={() => setIsDirectoryOpen(true)}
-          onOpenLab={() => handleOpenLab()}
-          onOpenAiTutor={() => handleOpenAiTutor()}
-          onOpenLearningPath={() => setIsLearningPathOpen(true)}
+          onOpenLab={handleOpenLab}
           onToggleCollapse={() => setIsDockCollapsed((v) => !v)}
+          onDownloadStandalone={handleDownloadStandalone}
         />
       )}
 
@@ -743,22 +640,20 @@ export default function App() {
       <OpticsLabOverlay
         visible={isLabMode}
         experimentId={labExperimentId}
-        activeScientistId={activeLabScientistId}
         params={labParamsByExp[labExperimentId]}
         isOrbitOffset={isOrbitOffset}
         isInspectorOpen={isLabInspectorOpen}
-        hoveredPart={hoveredLabPart}
-        activePartPopup={activeLabPartPopup}
-        onDismissPartPopup={() => setActiveLabPartPopup(null)}
+        directTuneTarget={directTuneTarget}
+        hoveredTarget={hoveredLabTarget}
+        hoveredTargetScreenPos={hoveredLabTargetScreenPos}
+        onCloseDirectTune={() => setDirectTuneTarget(null)}
         onExit={() => void handleExitLab()}
         onSelectExperiment={handleSelectLabExperiment}
-        onSelectScientistLab={handleSelectScientistLab}
         onChangeParam={handleChangeLabParam}
         onResetParams={handleResetLabParams}
         onResetCamera={handleResetOrbitView}
         onToggleInspector={() => setIsLabInspectorOpen((v) => !v)}
         onInspectScientist={(id) => setSelectedScientistId(id)}
-        onOpenAiTutor={(prompt) => handleOpenAiTutor(prompt)}
         onExportPoster={handleExportLabPoster}
         getRecordingCanvas={() => engineRef.current?.getCanvasElement() ?? null}
       />
@@ -767,24 +662,40 @@ export default function App() {
       <IntroCurtain
         visible={!hasStarted && !isLabMode}
         scientistCount={OPTICS_SCIENTISTS.length}
+        showDownloadStandalone={!isStandaloneRuntime}
+        isDownloadingStandalone={isDownloadingStandalone}
         onStart={handleStart}
-        onOpenLab={() => handleOpenLab()}
-        onOpenAiTutor={() => handleOpenAiTutor()}
-        onOpenLearningPath={() => setIsLearningPathOpen(true)}
+        onOpenLab={handleOpenLab}
+        onDownloadStandalone={handleDownloadStandalone}
       />
 
-      {/* Detailed Scientist Modal + Zhihu Community Insights */}
+      {/* Detailed Scientist Concrete Contribution Modal */}
       <ScientistDossierModal
         scientist={selectedScientist}
         onClose={handleCloseModal}
         onSelectScientist={(id) => {
           setSelectedScientistId(id);
-          engineRef.current?.focusOnScientist(id);
+          if (!isLabMode) {
+            engineRef.current?.focusOnScientist(id);
+          }
         }}
         onJumpToMoment={handleJumpToMoment}
         onInspectFootprint={handleInspectFootprint}
-        onLaunchScientist3DLab={handleSelectScientistLab}
-        onAskAi={(q) => handleOpenAiTutor(q)}
+        onOpenDedicatedLab={(sci) => {
+          const labInfo = getScientistDedicatedLab(sci);
+          setLabExperimentId(labInfo.labId);
+          setLabParamsByExp((prev) => ({
+            ...prev,
+            [labInfo.labId]: {
+              ...prev[labInfo.labId],
+              ...labInfo.paramOverrides,
+            },
+          }));
+          setIsLabMode(true);
+          setIsLabInspectorOpen(typeof window !== 'undefined' ? window.innerWidth >= 1024 : true);
+          setDirectTuneTarget(null);
+          engineRef.current?.resetOrbitView();
+        }}
       />
 
       {/* Searchable & Era-Filterable Scientist Directory */}
@@ -792,30 +703,6 @@ export default function App() {
         open={isDirectoryOpen}
         onClose={() => setIsDirectoryOpen(false)}
         onSelectScientist={handleSelectFromDirectory}
-      />
-
-      {/* AI Optics Tutor Drawer with Real-Time 3D Lab Parameter Control */}
-      <AiExploreDrawer
-        open={isAiDrawerOpen}
-        onClose={() => setIsAiDrawerOpen(false)}
-        currentExperimentId={labExperimentId}
-        currentParams={labParamsByExp[labExperimentId]}
-        isLabMode={isLabMode}
-        selectedScientistId={selectedScientistId}
-        health={backendHealth}
-        initialPrompt={aiInitialPrompt}
-        onConsumeInitialPrompt={() => setAiInitialPrompt(null)}
-        onApplyLabParams={handleAiApplyLabParams}
-        onFocusScientist={handleFocusScientistFromAi}
-      />
-
-      {/* AI Personalized Learning Path Planner Modal */}
-      <LearningPathModal
-        open={isLearningPathOpen}
-        onClose={() => setIsLearningPathOpen(false)}
-        onLaunchLabStep={(expId, params) => handleAiApplyLabParams(expId, params)}
-        onInspectScientist={(sciId) => handleFocusScientistFromAi(sciId)}
-        onAskAiAboutChallenge={(q) => handleOpenAiTutor(q)}
       />
     </main>
   );

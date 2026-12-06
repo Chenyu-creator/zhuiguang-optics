@@ -14,11 +14,7 @@ interface DirectoryDrawerProps {
   onSelectScientist: (scientist: OpticsScientist) => void;
 }
 
-export function DirectoryDrawer({
-  open,
-  onClose,
-  onSelectScientist,
-}: DirectoryDrawerProps) {
+export function DirectoryDrawer({ open, onClose, onSelectScientist }: DirectoryDrawerProps) {
   const [branchFilter, setBranchFilter] = useState<'all' | OpticalBranch>('all');
   const [query, setQuery] = useState('');
 
@@ -56,10 +52,10 @@ export function DirectoryDrawer({
         <div className="flex items-center justify-between gap-4 px-6 py-5 border-b border-white/10">
           <div>
             <h2 className="font-editorial text-xl font-semibold tracking-wider text-[#FFFDF7]">
-              追光 · 光学群星名录
+              光学群星名录
             </h2>
             <p className="mt-0.5 text-xs text-[#A8A196]">
-              全量开放 {TOTAL_SCIENTIST_COUNT} 位光学科学家独立星轨 · 点击查阅公式与知乎思辨
+              收录 {TOTAL_SCIENTIST_COUNT} 位具名光学科学家独立星轨 · 点击定位星轨
             </p>
           </div>
           <button
@@ -133,7 +129,9 @@ export function DirectoryDrawer({
                     <span className="font-editorial text-base font-semibold text-[#FFFDF7] group-hover:text-[#F5D38E] transition-colors truncate">
                       {sci.name}
                     </span>
-                    <span className="text-xs text-[#9F988C] truncate">{sci.country}</span>
+                    <span className="text-xs text-[#9F988C] truncate">
+                      {sci.country}
+                    </span>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
                     <span className="font-numeric text-xs text-[#F5D38E]/85">

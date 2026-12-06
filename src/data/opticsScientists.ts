@@ -1,3 +1,5 @@
+import type { LabExperimentId, LabParamValues } from './opticsLabPresets';
+
 export type OpticalBranch =
   | 'geometric'
   | 'wave'
@@ -59,6 +61,12 @@ export interface OpticsScientist {
   laneY: number;
   laneZ: number;
   phase: number;
+  /** Dedicated 3D optics laboratory assigned to this scientist */
+  dedicatedLabId?: LabExperimentId;
+  /** Custom preset parameter values when entering lab from this scientist */
+  dedicatedParamOverrides?: LabParamValues;
+  /** Historical exploration topic in the 3D lab */
+  dedicatedLabTopic?: string;
 }
 
 export interface TimelineCue {
@@ -1837,3 +1845,403 @@ export function getRiverReviewYear(time: number): string {
   }
   return '2023年';
 }
+
+export interface ScientistDedicatedLabInfo {
+  labId: LabExperimentId;
+  topic: string;
+  historicalContext: string;
+  paramOverrides: LabParamValues;
+}
+
+export const SCIENTIST_LAB_MAPPINGS: Record<string, ScientistDedicatedLabInfo> = {
+  // 牛顿三棱镜色散与经典折射 (newton-prism)
+  mozi: {
+    labId: 'newton-prism',
+    topic: '墨子 · 小孔光路与折射偏折几何',
+    historicalContext: '《墨经》记载“景，光之人，煦若射”，以光线直线行进与折射偏折奠定人类光学实验起点。',
+    paramOverrides: { incidentAngle: 45, refractiveIndex: 1.52, dispersion: 0.05 },
+  },
+  euclid: {
+    labId: 'newton-prism',
+    topic: '欧几里得 · 视线几何传播与折射反射角',
+    historicalContext: '《光学》开创几何射线公理化研究，分析光束行进折转角度。',
+    paramOverrides: { incidentAngle: 42, refractiveIndex: 1.50, dispersion: 0.04 },
+  },
+  ptolemy: {
+    labId: 'newton-prism',
+    topic: '托勒密 · 屈折光线表与介质折射率测量',
+    historicalContext: '在《光学》第五卷记录空气到水与玻璃定量折射角偏转，逼近斯涅尔定律。',
+    paramOverrides: { incidentAngle: 48, refractiveIndex: 1.55, dispersion: 0.06 },
+  },
+  alhazen: {
+    labId: 'newton-prism',
+    topic: '伊本·海什木 · 透镜折射聚集与实验暗室光路',
+    historicalContext: '《光学之书》确立光入射人眼成像与介质折射率定量规律，被称为现代光学之父。',
+    paramOverrides: { incidentAngle: 50, refractiveIndex: 1.58, dispersion: 0.07 },
+  },
+  'shen-kuo': {
+    labId: 'newton-prism',
+    topic: '沈括 · 凹凸折聚与光线十字交叉',
+    historicalContext: '《梦溪笔谈》揭示透镜与反射面焦点与物距成像转折。',
+    paramOverrides: { incidentAngle: 46, refractiveIndex: 1.54, dispersion: 0.055 },
+  },
+  'roger-bacon': {
+    labId: 'newton-prism',
+    topic: '罗吉尔·培根 · 平凸透镜折射放大与色散辨析',
+    historicalContext: '《大著作》详述透镜折光阅读放大效应，最早辨析晶体色散。',
+    paramOverrides: { incidentAngle: 52, refractiveIndex: 1.56, dispersion: 0.065 },
+  },
+  kepler: {
+    labId: 'newton-prism',
+    topic: '开普勒 · 折射全内反射临界与望远镜光路',
+    historicalContext: '《折射光学》提出近轴全折射方程与望远镜光路设计。',
+    paramOverrides: { incidentAngle: 54, refractiveIndex: 1.60, dispersion: 0.075 },
+  },
+  galileo: {
+    labId: 'newton-prism',
+    topic: '伽利略 · 折射望远镜巡天与色差辨析',
+    historicalContext: '1609年研制折射望远镜，巡视木星卫星与金星相位。',
+    paramOverrides: { incidentAngle: 44, refractiveIndex: 1.52, dispersion: 0.048 },
+  },
+  abbe: {
+    labId: 'compound-microscope',
+    topic: '阿贝 · 阿贝衍射分辨率极限与复式显微成像',
+    historicalContext: '1873年建立显微镜波动衍射成像理论，提出阿贝极限 d = 0.61λ/NA，设计消色差高倍物镜与油镜。',
+    paramOverrides: { numericalAperture: 1.25, objectiveMag: 100, wavelength: 535, stageFocus: 0 },
+  },
+  snell: {
+    labId: 'newton-prism',
+    topic: '斯涅尔 · 介质交界面精确正弦折射定律',
+    historicalContext: '1621年通过量天尺与液槽实验发现 n₁·sinθ₁ = n₂·sinθ₂，解开光穿透介质折向法线的严谨几何数学。',
+    paramOverrides: { incidentAngle: 45, refractiveIndex: 1.52, dispersion: 0.045 },
+  },
+  descartes: {
+    labId: 'newton-prism',
+    topic: '笛卡尔 · 三棱镜彩虹理论与折射光路追踪',
+    historicalContext: '1637年《几何学与屈光学》以折射定律精确计算彩虹主虹42°与副虹51°偏向角。',
+    paramOverrides: { incidentAngle: 52, refractiveIndex: 1.58, dispersion: 0.07 },
+  },
+  newton: {
+    labId: 'newton-prism',
+    topic: '牛顿 · 棱镜七彩分光与复色光斯涅尔折射',
+    historicalContext: '1666年进行划时代的分光实验，证实白光由折射率各异的单色纯光复合而成，奠定光谱学基石。',
+    paramOverrides: { incidentAngle: 48, refractiveIndex: 1.56, dispersion: 0.075 },
+  },
+
+  // 杨氏双缝干涉与波动光学 (double-slit)
+  grimaldi: {
+    labId: 'double-slit',
+    topic: '格里马第 · 细丝阴影边缘明暗彩条与衍射发现',
+    historicalContext: '1665年出版《光、颜色与视觉的物理数学》，首创“衍射（Diffraction）”一词，记录光绕过障碍物的波纹。',
+    paramOverrides: { wavelength: 500, slitSeparation: 0.28, screenDistance: 1.1, slitWidth: 0.035 },
+  },
+  hooke: {
+    labId: 'newtons-rings',
+    topic: '胡克 · 薄膜干涉色彩与牛顿环前身实验',
+    historicalContext: '1665年《显微制图》记载云母与透镜压接产生的彩色同心干涉环，早于牛顿系统观测。',
+    paramOverrides: { isWhiteLight: 1, curvatureRadius: 2.0, filmIndex: 1.0, centralGap: 0, wavelength: 589 },
+  },
+  huygens: {
+    labId: 'double-slit',
+    topic: '惠更斯 · 次波包络面原理与冰洲石双折射',
+    historicalContext: '1678年《光论》创立惠更斯波动理论，以波前上各点作为同相次波源精确解释反射、折射与寻常光各向同性。',
+    paramOverrides: { wavelength: 550, slitSeparation: 0.30, screenDistance: 1.2, slitWidth: 0.04 },
+  },
+  young: {
+    labId: 'double-slit',
+    topic: '托马斯·杨 · 双孔干涉波峰波谷相长相消',
+    historicalContext: '1801年用小针孔与单发丝完成物理学殿堂级双缝干涉实验，明暗相间干涉条纹一举击碎微粒说百年垄断！',
+    paramOverrides: { wavelength: 532, slitSeparation: 0.22, screenDistance: 1.4, slitWidth: 0.03 },
+  },
+  fresnel: {
+    labId: 'double-slit',
+    topic: '菲涅耳 · 波动积分波前分区与圆孔衍射条纹',
+    historicalContext: '建立严格菲涅耳-惠更斯积分数学，精确预言波动干涉明暗条纹分布，横扫法兰西科学院大奖。',
+    paramOverrides: { wavelength: 632.8, slitSeparation: 0.25, screenDistance: 1.5, slitWidth: 0.035 },
+  },
+  fraunhofer: {
+    labId: 'double-slit',
+    topic: '夫琅禾费 · 细金属丝线光栅与远场平行光衍射',
+    historicalContext: '1821年研制精密衍射光栅，测定太阳光谱数百条吸收暗线波长，开启现代定量天体光谱分析。',
+    paramOverrides: { wavelength: 589, slitSeparation: 0.15, screenDistance: 1.8, slitWidth: 0.025 },
+  },
+  airy: {
+    labId: 'double-slit',
+    topic: '艾里 · 圆孔衍射中央高亮主极大艾里斑',
+    historicalContext: '1835年推导圆形透镜孔径衍射光强分布公式 I = I₀[2J₁(x)/x]²，给出光学系统分辨力极限几何判据。',
+    paramOverrides: { wavelength: 540, slitSeparation: 0.35, screenDistance: 1.0, slitWidth: 0.05 },
+  },
+  poisson: {
+    labId: 'double-slit',
+    topic: '泊松 · 圆盘阴影中心惊世逆袭的泊松亮斑',
+    historicalContext: '企图用微粒说反驳菲涅耳数学，预言“圆板后阴影中心应有亮斑”，经阿拉戈实验检验亮斑赫然存在！',
+    paramOverrides: { wavelength: 600, slitSeparation: 0.20, screenDistance: 1.6, slitWidth: 0.03 },
+  },
+  arago: {
+    labId: 'double-slit',
+    topic: '阿拉戈 · 相互垂直偏振光不发生干涉相长',
+    historicalContext: '与菲涅耳总结菲涅耳-阿拉戈偏振光干涉定律，证实光绝非纵波而是完全横波电磁振动。',
+    paramOverrides: { wavelength: 450, slitSeparation: 0.18, screenDistance: 1.2, slitWidth: 0.03 },
+  },
+
+  // 迈克尔逊干涉仪与精密测量 (michelson-interferometer)
+  roemer: {
+    labId: 'michelson-interferometer',
+    topic: '罗默 · 木卫一光速有限性与干涉光程差',
+    historicalContext: '1676年首次推算光具有有限速度，奠定光波在空间中以光速 c 传播的物理基石。',
+    paramOverrides: { wavelength: 580, mirrorShift: 0.25, mirrorTilt: 0.01 },
+  },
+  malus: {
+    labId: 'michelson-interferometer',
+    topic: '马吕斯 · 反射偏振化与干涉振幅调制',
+    historicalContext: '1808年发现偏振现象，总结透射光强余弦平方律，奠定偏振光学基础。',
+    paramOverrides: { wavelength: 550, mirrorShift: 0.35, mirrorTilt: 0.015 },
+  },
+  brewster: {
+    labId: 'michelson-interferometer',
+    topic: '布儒斯特 · 起偏角与正交分束干涉',
+    historicalContext: '发现当反射光与折射光垂直时呈现纯线偏振光，奠定干涉仪分束镜设计。',
+    paramOverrides: { wavelength: 540, mirrorShift: 0.45, mirrorTilt: 0.02 },
+  },
+  faraday: {
+    labId: 'michelson-interferometer',
+    topic: '法拉第 · 磁光效应与电磁光波相干干涉',
+    historicalContext: '1845年证实强磁场能旋转光偏振面，首次证明光就是电磁波，打破学科壁垒。',
+    paramOverrides: { wavelength: 532, mirrorShift: 0.5, mirrorTilt: 0.01 },
+  },
+  maxwell: {
+    labId: 'michelson-interferometer',
+    topic: '麦克斯韦 · 麦克斯韦方程组与光波真空波速',
+    historicalContext: '预言电磁波相速度等于光速 c，断言“光本身就是电磁横波”。',
+    paramOverrides: { wavelength: 520, mirrorShift: 0.15, mirrorTilt: 0.005 },
+  },
+  hertz: {
+    labId: 'michelson-interferometer',
+    topic: '赫兹 · 电磁驻波干涉与电磁波检测',
+    historicalContext: '1887年制造并检测出米级电磁波干涉驻波，证实麦克斯韦理论。',
+    paramOverrides: { wavelength: 650, mirrorShift: 0.6, mirrorTilt: 0.025 },
+  },
+  fizeau: {
+    labId: 'michelson-interferometer',
+    topic: '斐索 · 高速旋转齿轮断续测光速与流水以太拖拽',
+    historicalContext: '1849年利用齿轮遮断光线在巴黎郊外首次于地面测得光速 31.5 万千米/秒，并以流水实验测量以太拖曳系数。',
+    paramOverrides: { wavelength: 550, mirrorShift: 0.6, mirrorTilt: 0.02 },
+  },
+  foucault: {
+    labId: 'michelson-interferometer',
+    topic: '傅科 · 凹面镜旋转反射水管测速证实水中光速变慢',
+    historicalContext: '1850年利用高速转镜测出水中光速低于真空光速，一举宣告微粒说所预言的“水中光速更快”彻底破产。',
+    paramOverrides: { wavelength: 540, mirrorShift: 0.8, mirrorTilt: 0.025 },
+  },
+  michelson: {
+    labId: 'michelson-interferometer',
+    topic: '迈克尔逊 · 精密正交分束干涉仪与以太零漂移实验',
+    historicalContext: '1887年与莫雷建造悬浮水银地基干涉仪，证明无论地球如何公转以太风漂移均为零，孕育狭义相对论。',
+    paramOverrides: { wavelength: 632.8, mirrorShift: 0.45, mirrorTilt: 0.015 },
+  },
+  zernike: {
+    labId: 'compound-microscope',
+    topic: '泽尔尼克 · 四分之一波长相衬板与相衬显微镜',
+    historicalContext: '发明相衬显微技术，将未染色活体透明细胞的微弱相位差转化为高反差振幅差，获1953年诺贝尔物理学奖。',
+    paramOverrides: { numericalAperture: 0.65, objectiveMag: 40, wavelength: 535, stageFocus: 0 },
+  },
+
+  // 爱因斯坦光电效应与量子光谱起源 (einstein-photoelectric)
+  herschel: {
+    labId: 'einstein-photoelectric',
+    topic: '赫歇尔 · 红外不可见光谱与光子能量阈值',
+    historicalContext: '1800年通过水银温度计发现红外线热效应，开启不可见光谱研究。',
+    paramOverrides: { wavelength: 580, intensity: 70, stoppingVoltage: 0.8, workFunction: 2.1 },
+  },
+  ritter: {
+    labId: 'einstein-photoelectric',
+    topic: '里特 · 紫外高能光子与化学感光效应',
+    historicalContext: '1801年发现紫外高频光子能引起氯化银迅速发黑，开启高能紫外光电效应前奏。',
+    paramOverrides: { wavelength: 250, intensity: 85, stoppingVoltage: 2.5, workFunction: 2.2 },
+  },
+  kirchhoff: {
+    labId: 'einstein-photoelectric',
+    topic: '基尔霍夫 · 黑体辐射吸收比与量子基石',
+    historicalContext: '1859年提出黑体辐射普适函数，引出经典物理紫外灾难。',
+    paramOverrides: { wavelength: 320, intensity: 80, stoppingVoltage: 1.8, workFunction: 2.0 },
+  },
+  roentgen: {
+    labId: 'einstein-photoelectric',
+    topic: '伦琴 · X 射线超高能光子与光电碰撞',
+    historicalContext: '1895年发现高频 X 射线，穿透物质并激发出高速自由电子。',
+    paramOverrides: { wavelength: 210, intensity: 95, stoppingVoltage: 2.8, workFunction: 2.3 },
+  },
+  planck: {
+    labId: 'einstein-photoelectric',
+    topic: '普朗克 · 能量子假说 E = hν 抚平紫外灾难',
+    historicalContext: '1900年12月14日提出谐振子能量只能以 hν 离散整倍数释放，彻底解决经典物理两朵乌云之一的紫外灾难。',
+    paramOverrides: { wavelength: 300, intensity: 85, stoppingVoltage: 2.0, workFunction: 2.1 },
+  },
+  bohr: {
+    labId: 'einstein-photoelectric',
+    topic: '玻尔 · 角动量量子化定态轨道与光谱发射',
+    historicalContext: '1913年提出电子定态轨道假说，跃迁吸收或放出 hν 光子，完美解释氢原子光谱公式。',
+    paramOverrides: { wavelength: 365, intensity: 90, stoppingVoltage: 1.4, workFunction: 1.9 },
+  },
+  'de-broglie': {
+    labId: 'einstein-photoelectric',
+    topic: '德布罗意 · 物质波 λ = h/p 与光电波粒二象性',
+    historicalContext: '1924年提出实物微粒兼具波动性，电子在微观世界展现深刻波粒二象性。',
+    paramOverrides: { wavelength: 280, intensity: 75, stoppingVoltage: 2.2, workFunction: 2.1 },
+  },
+  raman: {
+    labId: 'einstein-photoelectric',
+    topic: '拉曼 · 液体分子非弹性光子散射与拉曼频移',
+    historicalContext: '1928年发现光穿过透明液体产生频率发生跃迁的散射线，创立拉曼分子光谱。',
+    paramOverrides: { wavelength: 400, intensity: 70, stoppingVoltage: 1.1, workFunction: 1.95 },
+  },
+  glauber: {
+    labId: 'einstein-photoelectric',
+    topic: '格劳伯 · 光场相干度与量子光学统计相干态',
+    historicalContext: '创立量子相干性统计理论，严格区分激光相干光与热辐射，开创现代量子光学新时代。',
+    paramOverrides: { wavelength: 350, intensity: 65, stoppingVoltage: 1.5, workFunction: 2.0 },
+  },
+  einstein: {
+    labId: 'einstein-photoelectric',
+    topic: '爱因斯坦 · 光量子假说与光电效应动能方程',
+    historicalContext: '1905年提出光不仅在发射时量子化，在传播和吸收时也是定域光子 hν = W + Ek，斩获1921年诺贝尔物理学奖。',
+    paramOverrides: { wavelength: 365, intensity: 75, stoppingVoltage: 1.5, workFunction: 2.22 },
+  },
+  compton: {
+    labId: 'einstein-photoelectric',
+    topic: '康普顿 · X 射线光子与自由电子弹性碰撞波长变长',
+    historicalContext: '1923年测量 X 射线被石墨散射后波长增量 Δλ = (h/mc)(1-cosθ)，无可辩驳地证实光子具有实体动量 p = h/λ。',
+    paramOverrides: { wavelength: 280, intensity: 90, stoppingVoltage: 2.4, workFunction: 2.1 },
+  },
+
+  // 光导纤维与光子通信 (fiber-optic)
+  kao: {
+    labId: 'fiber-optic',
+    topic: '高锟 · 超纯二氧化硅全内反射与全球光纤互联网',
+    historicalContext: '1966年发表里程碑论文指出玻璃提纯至损耗 20 dB/km 以下即可实现越洋光通信，被誉为“光纤之父”。',
+    paramOverrides: { coreIndex: 1.48, claddingIndex: 1.44, entryAngle: 12 },
+  },
+
+  // 红宝石激光与相干极端光学 (ruby-laser)
+  gabor: {
+    labId: 'ruby-laser',
+    topic: '丹尼斯·盖博 · 光波振幅与相位全信息记录的全息术',
+    historicalContext: '1948年提出利用参考光束与物光干涉记录波前相位的全息照相术，在激光器问世后迎来爆发式繁荣。',
+    paramOverrides: { pumpPower: 70, reflectivity: 95, wavelength: 694 },
+  },
+  townes: {
+    labId: 'ruby-laser',
+    topic: '汤斯 · 粒子数反转与受激辐射微波/光放大器原理',
+    historicalContext: '1953年利用氨分子束实现微波受激放大器（Maser），随后与肖洛发表论文将受激放大拓展至可见光区（Laser）。',
+    paramOverrides: { pumpPower: 80, reflectivity: 97, wavelength: 694 },
+  },
+  maiman: {
+    labId: 'ruby-laser',
+    topic: '梅曼 · 世界第一台红宝石 694.3nm 脉冲相干激光器',
+    historicalContext: '1960年5月16日用螺旋氙气闪光灯泵浦粉红红宝石棒，产生人类历史上第一束纯净、极高亮度的相干激光！',
+    paramOverrides: { pumpPower: 85, reflectivity: 96, wavelength: 694 },
+  },
+  'wang-daheng': {
+    labId: 'ruby-laser',
+    topic: '王大珩 · 中国第一台红宝石激光器与独立光学工程基石',
+    historicalContext: '1961年领导长春光机所在梅曼后仅一年研制出中国首台红宝石激光器，并奠定我国光学玻璃与现代精密仪器工业。',
+    paramOverrides: { pumpPower: 90, reflectivity: 98, wavelength: 694 },
+  },
+  bloembergen: {
+    labId: 'ruby-laser',
+    topic: '布隆伯根 · 非线性光学倍频与三波混频本构方程',
+    historicalContext: '建立强激光与物质相互作用的非线性极化张量与微扰理论，开启倍频红光变绿光等现代非线性光学学科。',
+    paramOverrides: { pumpPower: 95, reflectivity: 99, wavelength: 694 },
+  },
+  ashkin: {
+    labId: 'ruby-laser',
+    topic: '阿什金 · 强聚焦高斯激光梯度力光镊捕获',
+    historicalContext: '利用高功率聚焦激光光子反冲在光束腰处形成皮牛级光梯度阱，斩获2018年诺贝尔物理学奖。',
+    paramOverrides: { pumpPower: 92, reflectivity: 97, wavelength: 694 },
+  },
+  mourou: {
+    labId: 'ruby-laser',
+    topic: '穆鲁 · 啁啾脉冲放大 CPA 突破高能超短激光增益极限',
+    historicalContext: '1985年提出将激光脉冲光谱展宽、安全放大再压缩的 CPA 技术，将激光峰值功率推升至拍瓦级。',
+    paramOverrides: { pumpPower: 98, reflectivity: 98, wavelength: 694 },
+  },
+  strickland: {
+    labId: 'ruby-laser',
+    topic: '斯特里克兰 · 啁啾脉冲压缩光栅对与超强飞秒激光器',
+    historicalContext: '与导师穆鲁共同研制出首个 CPA 实验装置，成为物理学史上第三位女性诺贝尔奖得主，引领超快光学革命。',
+    paramOverrides: { pumpPower: 95, reflectivity: 96, wavelength: 694 },
+  },
+  lhuillier: {
+    labId: 'ruby-laser',
+    topic: '吕利耶 · 强激光照射稀有气体高次谐波与阿秒脉冲产生',
+    historicalContext: '1987年发现强激光打入气体时产生极高阶奇次谐波平台区，为生成极端紫外超快脉冲奠定物理基础。',
+    paramOverrides: { pumpPower: 96, reflectivity: 99, wavelength: 694 },
+  },
+  agostini: {
+    labId: 'ruby-laser',
+    topic: '阿戈斯蒂尼 · 双色双光子干涉测量阿秒脉冲链',
+    historicalContext: '2001年发明 RABBITT 技术成功重构出阿秒周期脉冲序列，首次让人类测量阿秒时间尺度的光波包。',
+    paramOverrides: { pumpPower: 90, reflectivity: 95, wavelength: 694 },
+  },
+  krausz: {
+    labId: 'ruby-laser',
+    topic: '克劳斯 · 首次分离孤立阿秒脉冲与电子动力学实时跟踪',
+    historicalContext: '2001年实现首个孤立阿秒极紫外脉冲，利用条纹相机技术实时拍摄到电子从原子内壳层隧穿逃逸的超快动力学过程。',
+    paramOverrides: { pumpPower: 100, reflectivity: 98, wavelength: 694 },
+  },
+};
+
+/** Get the dedicated 3D laboratory information for any of the 53 scientists */
+export function getScientistDedicatedLab(scientist: OpticsScientist): ScientistDedicatedLabInfo {
+  if (SCIENTIST_LAB_MAPPINGS[scientist.id]) {
+    return SCIENTIST_LAB_MAPPINGS[scientist.id];
+  }
+  // Fallback by branch strictly mapped to 6 core labs
+  switch (scientist.branch) {
+    case 'geometric':
+      return {
+        labId: 'newton-prism',
+        topic: `${scientist.name} · 几何折射与经典色散探索`,
+        historicalContext: scientist.concreteWork,
+        paramOverrides: { incidentAngle: 48, refractiveIndex: 1.56, dispersion: 0.075 },
+      };
+    case 'wave':
+      return {
+        labId: 'double-slit',
+        topic: `${scientist.name} · 波动干涉与衍射图样探索`,
+        historicalContext: scientist.concreteWork,
+        paramOverrides: { wavelength: 532, slitSeparation: 0.25, screenDistance: 1.2, slitWidth: 0.04 },
+      };
+    case 'electromagnetic':
+      return {
+        labId: 'michelson-interferometer',
+        topic: `${scientist.name} · 电磁波动与精密干涉光路`,
+        historicalContext: scientist.concreteWork,
+        paramOverrides: { wavelength: 550, mirrorShift: 0.35, mirrorTilt: 0.015 },
+      };
+    case 'quantum':
+      return {
+        labId: 'einstein-photoelectric',
+        topic: `${scientist.name} · 光子能量假说与光电效应`,
+        historicalContext: scientist.concreteWork,
+        paramOverrides: { wavelength: 320, intensity: 80, stoppingVoltage: 1.8, workFunction: 2.1 },
+      };
+    case 'photonics':
+    default:
+      return {
+        labId: 'ruby-laser',
+        topic: `${scientist.name} · 激光受激辐射与相干光学`,
+        historicalContext: scientist.concreteWork,
+        paramOverrides: { pumpPower: 85, reflectivity: 96, wavelength: 694 },
+      };
+  }
+}
+
+/** Retrieve all scientists mapped to a particular 3D optical lab */
+export function getAllScientistsForLab(labId: LabExperimentId): OpticsScientist[] {
+  return OPTICS_SCIENTISTS.filter((s) => {
+    const mapping = SCIENTIST_LAB_MAPPINGS[s.id];
+    return mapping ? mapping.labId === labId : false;
+  });
+}
+

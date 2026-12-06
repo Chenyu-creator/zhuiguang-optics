@@ -1,4 +1,4 @@
-import { Fragment, useMemo, type ReactNode } from 'react';
+import React, { useMemo } from 'react';
 import katex from 'katex';
 
 interface RichPhysicsTextProps {
@@ -6,196 +6,236 @@ interface RichPhysicsTextProps {
   className?: string;
 }
 
-function renderLatexHtml(expr: string, displayMode: boolean): string {
+/**
+ * Renders mathematical expressions via KaTeX safely with full error handling.
+ */
+function renderKaTeX(latex: string, displayMode: boolean): string {
   try {
-    return katex.renderToString(expr.trim(), {
+    return katex.renderToString(latex.trim(), {
       displayMode,
       throwOnError: false,
       strict: 'ignore',
     });
   } catch {
-    return expr;
+    // Graceful fallback to clean text if KaTeX parser fails
+    return displayMode ? `\n${latex}\n` : latex;
   }
 }
 
 /**
- * 渲染行内片段：支持 **加粗**（允许内部嵌套 $...$ 公式）、行内公式 $...$ / \(...\)、`行内代码`
+ * Parses inline formatting: inline math ($...$ or \(...\)), bold (**...**), and inline code (`...`).
  */
-function renderInlineNodes(input: string, keyPrefix: string) {
-  const boldRegex = /\*\*([\s\S]+?)\*\*/g;
-  const parts: Array<{ type: 'bold' | 'plain'; content: string }> = [];
-  let lastIdx = 0;
-  let match: RegExpExecArray | null;
+function renderInlineContent(content: string): React.ReactNode[] {
+  // Regex matches:
+  // 1. $...$ (inline math, not preceded or followed by $)
+  // 2. \(...\) (inline math)
+  // 3. **...** (bold)
+  // 4. `...` (code)
+  const regex = /(\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|\$(?:\\.|[^\$\n])+\$|\\\([\s\S]*?\\\)|\*\*[^*]+?\*\*|`[^`]+?`)/g;
+  const parts = content.split(regex);
 
-  while ((match = boldRegex.exec(input)) !== null) {
-    if (match.index > lastIdx) {
-      parts.push({ type: 'plain', content: input.slice(lastIdx, match.index) });
-    }
-    parts.push({ type: 'bold', content: match[1] });
-    lastIdx = match.index + match[0].length;
-  }
-  if (lastIdx < input.length) {
-    parts.push({ type: 'plain', content: input.slice(lastIdx) });
-  }
+  return parts.map((part, idx) => {
+    if (!part) return null;
 
-  return parts.map((part, pIdx) => {
-    const inner = renderMathAndCode(part.content, `${keyPrefix}-b${pIdx}`);
-    if (part.type === 'bold') {
+    // Block math embedded inline: $$...$$ or \[...\]
+    if (
+      (part.startsWith('$$') && part.endsWith('$$')) ||
+      (part.startsWith('\\[') && part.endsWith('\\]'))
+    ) {
+      const raw = part.startsWith('$$') ? part.slice(2, -2) : part.slice(2, -2);
+      const html = renderKaTeX(raw, true);
       return (
-        <strong
-          key={`${keyPrefix}-strong-${pIdx}`}
-          className="font-semibold text-[#FFFDF7] tracking-[0.01em]"
-        >
-          {inner}
+        <div
+          key={idx}
+          className="rich-math-block my-2"
+          dangerouslySetInnerHTML={{ __html: html }}
+        />
+      );
+    }
+
+    // Inline math: $...$ or \(...\)
+    if (
+      (part.startsWith('$') && part.endsWith('$') && part.length > 2) ||
+      (part.startsWith('\\(') && part.endsWith('\\)'))
+    ) {
+      const raw = part.startsWith('$') ? part.slice(1, -1) : part.slice(2, -2);
+      const html = renderKaTeX(raw, false);
+      return (
+        <span
+          key={idx}
+          className="rich-math-inline align-baseline mx-0.5"
+          dangerouslySetInnerHTML={{ __html: html }}
+        />
+      );
+    }
+
+    // Bold text: **text**
+    if (part.startsWith('**') && part.endsWith('**') && part.length >= 4) {
+      const inner = part.slice(2, -2);
+      return (
+        <strong key={idx} className="font-semibold text-[#FFFDF7]">
+          {renderInlineContent(inner)}
         </strong>
       );
     }
-    return <Fragment key={`${keyPrefix}-plain-${pIdx}`}>{inner}</Fragment>;
+
+    // Inline code: `code`
+    if (part.startsWith('`') && part.endsWith('`') && part.length >= 2) {
+      const inner = part.slice(1, -1);
+      return (
+        <code
+          key={idx}
+          className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-xs text-[#F5D38E]"
+        >
+          {inner}
+        </code>
+      );
+    }
+
+    return <React.Fragment key={idx}>{part}</React.Fragment>;
   });
 }
 
-function renderMathAndCode(input: string, keyPrefix: string) {
-  const tokenRegex = /(\$(?!\$)([^$\n]+?)\$|\\\((.+?)\\\)|`([^`\n]+?)`)/g;
-  const nodes: ReactNode[] = [];
-  let lastIdx = 0;
-  let match: RegExpExecArray | null;
-  let idx = 0;
-
-  while ((match = tokenRegex.exec(input)) !== null) {
-    if (match.index > lastIdx) {
-      nodes.push(input.slice(lastIdx, match.index));
-    }
-
-    if (match[2] !== undefined || match[3] !== undefined) {
-      const expr = match[2] ?? match[3] ?? '';
-      const html = renderLatexHtml(expr, false);
-      nodes.push(
-        <span
-          key={`${keyPrefix}-math-${idx}`}
-          className="inline-block align-baseline mx-1 text-[#FCE3AE] [&_.katex]:text-[1.06em]"
-          dangerouslySetInnerHTML={{ __html: html }}
-        />,
-      );
-    } else if (match[4] !== undefined) {
-      nodes.push(
-        <code
-          key={`${keyPrefix}-code-${idx}`}
-          className="mx-1 rounded-md border border-white/12 bg-white/[0.06] px-1.5 py-0.5 font-numeric text-[0.88em] text-[#7DD3FC]"
-        >
-          {match[4]}
-        </code>,
-      );
-    }
-
-    lastIdx = match.index + match[0].length;
-    idx++;
-  }
-
-  if (lastIdx < input.length) {
-    nodes.push(input.slice(lastIdx));
-  }
-
-  return nodes;
-}
-
 /**
- * 杂志级物理与光学富文本排版组件：
- * - 大呼吸感行距与段落留白，杜绝密密麻麻
- * - $$...$$ / \[...\] 渲染为居中精装暗金 KaTeX 公式标本框
- * - **加粗** 与行内 $...$ 公式完美嵌套融合
+ * Unified Publication-Grade Rich Physics & KaTeX Component.
+ * Parses Block Math ($$...$$ / \[...\]), Inline Math ($...$),
+ * Markdown Bold (**text**), Headings (###), Bullet Points (- / *), and Paragraphs.
+ * Completely eliminates raw LaTeX and unstyled text leakage!
  */
-export function RichPhysicsText({ text, className = '' }: RichPhysicsTextProps) {
-  const blocks = useMemo(() => {
-    const normalized = text.replace(/\r\n/g, '\n').trim();
-    const blockMathRegex = /(\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\])/g;
-    const rawSegments = normalized.split(blockMathRegex).filter((s) => s.trim().length > 0);
+export const RichPhysicsText: React.FC<RichPhysicsTextProps> = React.memo(function RichPhysicsText({
+  text,
+  className = '',
+}) {
+  const elements = useMemo(() => {
+    if (!text) return null;
 
-    return rawSegments.map((seg) => {
-      const trimmed = seg.trim();
+    // Normalize Windows line endings and trim excess outer space
+    const normalized = text.replace(/\r\n/g, '\n');
+
+    // Split text by block math delimiter $$...$$ or \[...\]
+    const blockMathRegex = /(\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\])/g;
+    const segments = normalized.split(blockMathRegex);
+
+    const renderedNodes: React.ReactNode[] = [];
+
+    segments.forEach((seg, segIdx) => {
+      if (!seg) return;
+
+      // Check if this segment is a full block math chunk
       if (
-        (trimmed.startsWith('$$') && trimmed.endsWith('$$')) ||
-        (trimmed.startsWith('\\[') && trimmed.endsWith('\\]'))
+        (seg.startsWith('$$') && seg.endsWith('$$')) ||
+        (seg.startsWith('\\[') && seg.endsWith('\\]'))
       ) {
-        const expr = trimmed.slice(2, -2).trim();
-        return { type: 'math-block' as const, content: expr };
+        const rawLatex = seg.startsWith('$$') ? seg.slice(2, -2) : seg.slice(2, -2);
+        const html = renderKaTeX(rawLatex, true);
+        renderedNodes.push(
+          <div
+            key={`block-${segIdx}`}
+            className="rich-math-block"
+            dangerouslySetInnerHTML={{ __html: html }}
+          />,
+        );
+        return;
       }
-      return { type: 'text' as const, content: trimmed };
-    });
-  }, [text]);
 
-  return (
-    <div className={`space-y-3 text-[13.5px] sm:text-[14px] leading-[1.88] text-[#DED8CC] ${className}`}>
-      {blocks.map((block, bIdx) => {
-        if (block.type === 'math-block') {
-          const html = renderLatexHtml(block.content, true);
-          return (
-            <div
-              key={`mb-${bIdx}`}
-              className="relative my-2 overflow-x-auto rounded-xl border border-[#F5D38E]/22 bg-[#040812] px-4 py-3 text-center text-[#FCE3AE] shadow-[inset_0_1px_0_rgba(245,211,142,0.08)]"
-            >
-              <div
-                className="optics-katex optics-scroll [&_.katex-display]:my-0 [&_.katex]:text-[1.15em]"
-                dangerouslySetInnerHTML={{ __html: html }}
-              />
-            </div>
+      // Normal text segment: parse paragraphs and list items
+      const lines = seg.split('\n');
+      let currentList: { type: 'ul' | 'ol'; items: string[] } | null = null;
+
+      const flushList = (listKey: string) => {
+        if (!currentList) return;
+        if (currentList.type === 'ul') {
+          renderedNodes.push(
+            <ul key={listKey} className="my-2 space-y-1.5 pl-1.5 text-[13.5px] leading-[1.85] text-[#D8D2C5]">
+              {currentList.items.map((item, i) => (
+                <li key={i} className="flex items-start gap-2">
+                  <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-[#F5D38E]/80" />
+                  <span className="flex-1">{renderInlineContent(item)}</span>
+                </li>
+              ))}
+            </ul>,
+          );
+        } else {
+          renderedNodes.push(
+            <ol key={listKey} className="my-2 space-y-1.5 pl-1.5 text-[13.5px] leading-[1.85] text-[#D8D2C5]">
+              {currentList.items.map((item, i) => (
+                <li key={i} className="flex items-start gap-2">
+                  <span className="shrink-0 font-mono text-xs font-semibold text-[#F5D38E]">
+                    {i + 1}.
+                  </span>
+                  <span className="flex-1">{renderInlineContent(item)}</span>
+                </li>
+              ))}
+            </ol>,
           );
         }
+        currentList = null;
+      };
 
-        const lines = block.content.split('\n').filter((l) => l.trim().length > 0);
-        return (
-          <div key={`tb-${bIdx}`} className="space-y-2.5">
-            {lines.map((line, lIdx) => {
-              const trimmed = line.trim();
-              const headingMatch = /^#{1,4}\s+(.+)$/.exec(trimmed);
-              if (headingMatch) {
-                return (
-                  <h4
-                    key={`h-${bIdx}-${lIdx}`}
-                    className="pt-1 font-editorial text-[14.5px] font-semibold tracking-wide text-[#FCE3AE]"
-                  >
-                    {renderInlineNodes(headingMatch[1], `h-${bIdx}-${lIdx}`)}
-                  </h4>
-                );
-              }
+      for (let lineIdx = 0; lineIdx < lines.length; lineIdx++) {
+        const rawLine = lines[lineIdx];
+        const trimmed = rawLine.trim();
 
-              const orderedMatch = /^(\d+)\.\s+(.+)$/.exec(trimmed);
-              if (orderedMatch) {
-                return (
-                  <div key={`ol-${bIdx}-${lIdx}`} className="flex items-start gap-2.5">
-                    <span className="mt-[5px] inline-flex h-5 min-w-[20px] shrink-0 items-center justify-center rounded-md border border-[#F5D38E]/28 bg-[#F5D38E]/12 px-1 font-numeric text-[11px] font-semibold text-[#FCE3AE]">
-                      {orderedMatch[1]}
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      {renderInlineNodes(orderedMatch[2], `ol-${bIdx}-${lIdx}`)}
-                    </div>
-                  </div>
-                );
-              }
+        if (!trimmed) {
+          flushList(`flush-${segIdx}-${lineIdx}`);
+          continue;
+        }
 
-              const bulletMatch = /^[-*•]\s+(.+)$/.exec(trimmed);
-              if (bulletMatch) {
-                return (
-                  <div key={`ul-${bIdx}-${lIdx}`} className="flex items-start gap-2.5">
-                    <span
-                      aria-hidden="true"
-                      className="mt-[10px] h-1.5 w-1.5 shrink-0 rounded-full bg-[#38BDF8]"
-                    />
-                    <div className="min-w-0 flex-1">
-                      {renderInlineNodes(bulletMatch[1], `ul-${bIdx}-${lIdx}`)}
-                    </div>
-                  </div>
-                );
-              }
+        // Headings: ###
+        if (trimmed.startsWith('### ')) {
+          flushList(`flush-${segIdx}-${lineIdx}`);
+          renderedNodes.push(
+            <h4
+              key={`h3-${segIdx}-${lineIdx}`}
+              className="mt-3 mb-1.5 font-editorial text-sm font-semibold tracking-wide text-[#F5D38E]"
+            >
+              {renderInlineContent(trimmed.slice(4))}
+            </h4>,
+          );
+          continue;
+        }
 
-              return (
-                <p key={`p-${bIdx}-${lIdx}`} className="m-0">
-                  {renderInlineNodes(trimmed, `p-${bIdx}-${lIdx}`)}
-                </p>
-              );
-            })}
-          </div>
+        // Unordered list item: - or *
+        if (/^[-*]\s+/.test(trimmed)) {
+          const itemText = trimmed.replace(/^[-*]\s+/, '');
+          if (!currentList || currentList.type !== 'ul') {
+            flushList(`flush-${segIdx}-${lineIdx}`);
+            currentList = { type: 'ul', items: [itemText] };
+          } else {
+            currentList.items.push(itemText);
+          }
+          continue;
+        }
+
+        // Ordered list item: 1. 2. etc
+        if (/^\d+\.\s+/.test(trimmed)) {
+          const itemText = trimmed.replace(/^\d+\.\s+/, '');
+          if (!currentList || currentList.type !== 'ol') {
+            flushList(`flush-${segIdx}-${lineIdx}`);
+            currentList = { type: 'ol', items: [itemText] };
+          } else {
+            currentList.items.push(itemText);
+          }
+          continue;
+        }
+
+        // Normal paragraph line
+        flushList(`flush-${segIdx}-${lineIdx}`);
+        renderedNodes.push(
+          <p
+            key={`p-${segIdx}-${lineIdx}`}
+            className="my-1.5 text-[13.5px] leading-[1.85] text-[#D8D2C5]"
+          >
+            {renderInlineContent(trimmed)}
+          </p>,
         );
-      })}
-    </div>
-  );
-}
+      }
+
+      flushList(`flush-end-${segIdx}`);
+    });
+
+    return renderedNodes;
+  }, [text]);
+
+  return <div className={`rich-physics-content ${className}`}>{elements}</div>;
+});

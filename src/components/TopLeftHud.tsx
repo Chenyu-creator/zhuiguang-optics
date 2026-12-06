@@ -48,7 +48,7 @@ export function TopLeftHud({
 
   return (
     <aside
-      aria-label="追光当前时代与科学家"
+      aria-label="光学群星闪耀时当前时代与科学家"
       className="pointer-events-none fixed top-6 left-7 z-20 max-w-[360px] sm:max-w-[440px] transition-opacity duration-500"
     >
       {/* Subtle radial contrast scrim strictly behind the top-left editorial text */}
@@ -60,10 +60,10 @@ export function TopLeftHud({
         }}
       />
 
-      {/* Unified Brand Title */}
+      {/* Unified Brand Title matching optics_stars_complete_ad95ed88.mp4 */}
       <div className="flex items-baseline gap-2 star-text-shadow">
-        <h1 className="font-editorial text-lg sm:text-xl font-semibold tracking-[0.14em] text-[#FFFDF7]">
-          追光
+        <h1 className="font-editorial text-lg sm:text-xl font-semibold tracking-[0.12em] text-[#FFFDF7]">
+          光学群星闪耀时
         </h1>
         {cue.headerSubtitle && (
           <>

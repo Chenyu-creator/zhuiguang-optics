@@ -5,6 +5,7 @@ export interface PosterExportOptions {
   preset: LabExperimentPreset;
   computed: LabComputedResult;
   signature: string;
+  hasEntitlement: boolean;
 }
 
 /** Human-readable publication typography for each experiment's core law rendered on the 2D poster */
@@ -15,10 +16,9 @@ const POSTER_EQUATION_TEXT: Record<string, string> = {
   'michelson-interferometer': 'ΔL = 2Δd   ·   Δφ = 4πΔd / λ   ·   N = 2Δd / λ',
   'fiber-optic': 'sin θₘₐₓ = NA = √(n₁² − n₂²)   ·   θc = arcsin(n₂ / n₁)',
   'ruby-laser': 'ΔN = N₂ − N₁ > 0   ·   Pₒᵤₜ ∝ (P − Pₜₕ)(1 − R)',
-  'malus-polarization': 'I = I₀ cos²(θ − β)   ·   β = V B L',
-  'bohr-quantum': 'ΔE = hν = 13.6 (1/n₁² − 1/n₂²) eV',
-  'optical-tweezers': 'F_grad ∝ α ∇I(r)   ·   ΔE · Δt ≥ ħ / 2',
-  'geometric-lens': '1/u + 1/v = 1/f   ·   M = −v / u',
+  'newtons-rings': 'rₖ = √(k R λ / n)   ·   Δ = 2ne(r) + λ/2',
+  'soap-bubble': 'Δ = 2nd cos θₜ + λ/2   ·   d < 35 nm (Newton Black Film)',
+  'compound-microscope': 'M = |βₒ| · (250 / fₑ)   ·   dₘᵢₙ = 0.61 λ / NA',
 };
 
 function formatPosterDate(date: Date): string {
@@ -37,6 +37,7 @@ export function exportOpticsPosterPng({
   preset,
   computed,
   signature,
+  hasEntitlement,
 }: PosterExportOptions): void {
   const W = 1920;
   const H = 1080;
@@ -122,7 +123,7 @@ export function exportOpticsPosterPng({
   ctx.fillStyle = '#F5D38E';
   ctx.font = `500 20px ${sansFont}`;
   ctx.textAlign = 'left';
-  ctx.fillText('追光  ·  AI 3D 光学交互实验室', pad + 34, pad + 48);
+  ctx.fillText('光学群星闪耀时  ·  3D 交互光学实验台', pad + 34, pad + 48);
 
   ctx.fillStyle = 'rgba(245, 211, 142, 0.45)';
   ctx.fillRect(pad + 34, pad + 62, 136, 1.5);
@@ -130,7 +131,7 @@ export function exportOpticsPosterPng({
   ctx.fillStyle = 'rgba(220, 214, 202, 0.72)';
   ctx.font = `400 18px ${monoFont}`;
   ctx.textAlign = 'right';
-  ctx.fillText(`OPTICS LAB PLATE  ·  ${formatPosterDate(new Date())}`, W - pad - 34, pad + 48);
+  ctx.fillText(`COLLECTOR PLATE  ·  ${formatPosterDate(new Date())}`, W - pad - 34, pad + 48);
 
   // 6. Bottom-left experiment title, scientist metadata & core physics equation
   const leftX = pad + 36;
@@ -197,8 +198,18 @@ export function exportOpticsPosterPng({
     ctx.fillText(computed.statusText.slice(0, 44), W - pad - 36, botBaseY - 12);
   }
 
-  // 8. Trigger instant PNG download
-  const fileName = `追光-${preset.shortTitle}-1920x1080.png`;
+  // 8. Trial-edition subtle museum watermark when !hasEntitlement
+  if (!hasEntitlement) {
+    ctx.save();
+    ctx.textAlign = 'right';
+    ctx.fillStyle = 'rgba(245, 211, 142, 0.36)';
+    ctx.font = `500 18px ${sansFont}`;
+    ctx.fillText('光学群星闪耀时 · 体验版', W - pad - 36, pad + 82);
+    ctx.restore();
+  }
+
+  // 9. Trigger instant PNG download
+  const fileName = `光学群星闪耀时-${preset.shortTitle}-1920x1080.png`;
   out.toBlob((blob) => {
     if (!blob) return;
     const url = URL.createObjectURL(blob);

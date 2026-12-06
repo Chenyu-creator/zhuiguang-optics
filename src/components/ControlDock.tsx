@@ -10,9 +10,8 @@ import {
   ChevronUp,
   Layers,
   Crosshair,
+  Download,
   FlaskConical,
-  Compass,
-  Bot,
 } from 'lucide-react';
 import { OPTICS_ERAS } from '../data/opticsScientists';
 
@@ -27,6 +26,8 @@ interface ControlDockProps {
   showPhenomena: boolean;
   isCollapsed: boolean;
   scientistCount: number;
+  showDownloadStandalone?: boolean;
+  isDownloadingStandalone?: boolean;
   onTogglePlay: () => void;
   onReplay: () => void;
   onSeek: (time: number) => void;
@@ -37,9 +38,8 @@ interface ControlDockProps {
   onTogglePhenomena: () => void;
   onOpenDirectory: () => void;
   onOpenLab: () => void;
-  onOpenAiTutor: () => void;
-  onOpenLearningPath: () => void;
   onToggleCollapse: () => void;
+  onDownloadStandalone?: () => void;
 }
 
 function formatTime(sec: number): string {
@@ -60,6 +60,8 @@ export function ControlDock({
   showPhenomena,
   isCollapsed,
   scientistCount,
+  showDownloadStandalone = false,
+  isDownloadingStandalone = false,
   onTogglePlay,
   onReplay,
   onSeek,
@@ -70,19 +72,18 @@ export function ControlDock({
   onTogglePhenomena,
   onOpenDirectory,
   onOpenLab,
-  onOpenAiTutor,
-  onOpenLearningPath,
   onToggleCollapse,
+  onDownloadStandalone,
 }: ControlDockProps) {
   const progressPct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
 
   return (
     <div
-      className={`fixed left-1/2 -translate-x-1/2 z-30 w-[min(95vw,1000px)] transition-transform duration-300 ease-out ${
+      className={`fixed left-1/2 -translate-x-1/2 z-30 w-[min(95vw,960px)] transition-transform duration-300 ease-out ${
         isCollapsed ? 'bottom-0 translate-y-[calc(100%-34px)]' : 'bottom-4 translate-y-0'
       }`}
     >
-      {/* Top Collapse / Expand Handle */}
+      {/* Top Collapse / Expand Handle (Zen Cinema Mode toggle) */}
       <div className="flex justify-center">
         <button
           type="button"
@@ -105,7 +106,7 @@ export function ControlDock({
         </button>
       </div>
 
-      {/* Main Unified Control Surface */}
+      {/* Main Unified Control Surface (no backdrop-filter over WebGL) */}
       <div className="rounded-xl border border-white/12 bg-[#060912]/92 px-4 py-3 shadow-[0_14px_40px_rgba(0,0,0,0.72)]">
         {/* Era Quick Jump + Scrubber Row */}
         <div className="flex flex-col gap-1.5">
@@ -254,8 +255,8 @@ export function ControlDock({
             </div>
           </div>
 
-          {/* Right: 3D Controls, AI Tutor, Learning Path & Directory */}
-          <div className="flex flex-wrap items-center gap-1.5">
+          {/* Right: 3D Modeling Scene Controls & Directory */}
+          <div className="flex items-center gap-1.5 sm:gap-2">
             {isOrbitOffset && (
               <button
                 type="button"
@@ -279,7 +280,7 @@ export function ControlDock({
               }`}
             >
               <Layers className={`w-3.5 h-3.5 ${showPhenomena ? 'text-[#F5D38E]' : 'text-[#7F796E]'}`} />
-              <span>3D 模型</span>
+              <span>3D 光学模型</span>
             </button>
 
             <button
@@ -301,41 +302,34 @@ export function ControlDock({
             <button
               type="button"
               onClick={onOpenLab}
-              title="进入 3D 交互光学实验台，亲手调节物理参数实时观察光路与干涉变化"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#F5D38E]/45 bg-[#F5D38E]/12 px-2.5 py-1.5 text-xs font-medium text-[#FCE3AE] hover:bg-[#F5D38E]/22 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              title="进入 3D 交互光学实验台（自动暂停播片，退出后无缝恢复）"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#F5D38E]/55 bg-[#F5D38E]/14 px-3 py-1.5 text-xs font-semibold text-[#FCE3AE] hover:bg-[#F5D38E]/24 hover:text-[#FFFDF7] transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
               <FlaskConical className="w-3.5 h-3.5 text-[#F5D38E]" />
-              <span>3D 实验台</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onOpenAiTutor}
-              title="打开 AI 追光导师：提问自动调节 3D 实验台并联动知乎思辨"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#38BDF8]/50 bg-[#081A2E]/90 px-2.5 py-1.5 text-xs font-semibold text-[#E0F2FE] hover:bg-[#38BDF8]/20 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-            >
-              <Bot className="w-3.5 h-3.5 text-[#38BDF8]" />
-              <span>AI 追光导师</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onOpenLearningPath}
-              title="让 AI 根据你的背景定制专属光学星轨学习路线"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-white/14 bg-white/[0.05] px-2.5 py-1.5 text-xs font-medium text-[#F5F2EB] hover:border-[#F5D38E]/50 hover:bg-white/[0.1] transition-colors cursor-pointer whitespace-nowrap shrink-0"
-            >
-              <Compass className="w-3.5 h-3.5 text-[#F5D38E]" />
-              <span>AI 路径</span>
+              <span>3D 交互实验台</span>
             </button>
 
             <button
               type="button"
               onClick={onOpenDirectory}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-white/14 bg-white/[0.05] px-2.5 py-1.5 text-xs font-medium text-[#F5F2EB] hover:bg-white/[0.11] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-white/14 bg-white/[0.05] px-3 py-1.5 text-xs font-medium text-[#F5F2EB] hover:bg-white/[0.11] transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
               <BookOpen className="w-3.5 h-3.5 text-[#F5D38E]" />
-              <span>群星 ({scientistCount})</span>
+              <span>群星名录 ({scientistCount})</span>
             </button>
+
+            {showDownloadStandalone && onDownloadStandalone && (
+              <button
+                type="button"
+                onClick={onDownloadStandalone}
+                disabled={isDownloadingStandalone}
+                title="下载单文件离线版 HTML（内含 3D 场景与 BGM，发给他人双击即可直接打开）"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-white/14 bg-white/[0.04] px-2.5 py-1.5 text-xs font-medium text-[#D8D1C4] hover:border-[#F5D38E]/45 hover:text-[#FCE3AE] disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Download className="w-3.5 h-3.5 text-[#F5D38E]" />
+                <span>{isDownloadingStandalone ? '正在下载...' : '离线版'}</span>
+              </button>
+            )}
           </div>
         </div>
       </div>

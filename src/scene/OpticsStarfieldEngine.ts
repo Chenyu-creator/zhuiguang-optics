@@ -10,7 +10,7 @@ import {
 } from '../data/opticsScientists';
 import type { AudioEnergy } from '../audio/bgmEngine';
 import { OpticalPhenomena3D } from './OpticalPhenomena3D';
-import { OpticsLab3D, type LabInteractivePart } from './OpticsLab3D';
+import { OpticsLab3D, type LabPartData } from './OpticsLab3D';
 import type { LabExperimentId, LabParamValues } from '../data/opticsLabPresets';
 
 export type CameraMode = 'cinema' | 'free';
@@ -47,9 +47,12 @@ export interface StarfieldEngineCallbacks {
   onSelectScientist: (id: string) => void;
   onOrbitOffsetChange?: (isOffset: boolean) => void;
   onLabelsFrame: (labels: ProjectedStarLabel[]) => void;
-  onHoverLabPart?: (part: LabInteractivePart | null, clientX: number, clientY: number) => void;
-  onClickLabPart?: (part: LabInteractivePart, clientX: number, clientY: number) => void;
-  onClickLabEmpty?: () => void;
+  onLabTargetHover?: (
+    target: LabPartData | null,
+    screenPos?: { x: number; y: number },
+  ) => void;
+  onLabTargetClick?: (target: LabPartData) => void;
+  onLabCanvasClick?: () => void;
   onWebglContextLost?: () => void;
 }
 
@@ -318,7 +321,6 @@ export class OpticsStarfieldEngine {
 
   private raycaster = new THREE.Raycaster();
   private labRaycaster = new THREE.Raycaster();
-  private hoveredLabPartId: string | null = null;
   private hoveredId: string | null = null;
   private lastRaycastMs = 0;
 
@@ -1291,51 +1293,55 @@ export class OpticsStarfieldEngine {
     experimentId: LabExperimentId,
     inspectorOpen: boolean,
     dt: number,
-    immediate = false,
   ) {
     const width = this.container.clientWidth || window.innerWidth;
     const height = this.container.clientHeight || window.innerHeight;
-    const isDesktopInspector = inspectorOpen && width >= 680;
-    const panelWidthPx = width >= 1280 ? 356 : Math.min(width * 0.92, 336);
-    const rightMarginPx = width >= 640 ? 20 : 16;
-    const reservedRightPx = isDesktopInspector ? panelWidthPx + rightMarginPx + 20 : 0;
+    const aspect = width / Math.max(1, height);
+    const aspectPullback = aspect < 1.62 ? THREE.MathUtils.clamp(1.62 / aspect, 1.0, 1.32) : 1.0;
 
     // Native Three.js camera.setViewOffset shifts the optical projection axis smoothly to the
-    // exact horizontal center of the unobstructed left viewport across all desktop & DPI widths.
-    const targetOffsetX = isDesktopInspector ? reservedRightPx * 0.5 : 0;
-    this.syncCameraViewOffset(targetOffsetX, dt, immediate);
-
-    // Scale camera distance by the unobstructed left viewport's aspect ratio so the entire
-    // 3D bench (from left source to rightmost screen / power meter) never clips behind the panel.
-    const effectiveWidth = Math.max(360, width - reservedRightPx);
-    const effectiveAspect = effectiveWidth / Math.max(1, height);
-    const aspectPullback =
-      effectiveAspect < 1.62 ? THREE.MathUtils.clamp(1.62 / effectiveAspect, 1.0, 1.85) : 1.0;
+    // center of the left safe viewport (x: 32px..840px at 1280px, center ~436px -> offsetX = +204px).
+    // Clears smoothly to 0 when inspector is collapsed (H) or on smaller screens (<1024px).
+    const panelWidthPx = width >= 1280 ? 356 : 336;
+    const targetOffsetX = inspectorOpen && width >= 1024 ? (panelWidthPx + 52) * 0.5 : 0;
+    this.syncCameraViewOffset(targetOffsetX, dt);
 
     switch (experimentId) {
       case 'newton-prism':
-        _storyTarget.set(0.1, -0.45, 0);
-        _storyCamBase.set(0.1, 2.8, 30.8 * aspectPullback);
+        _storyTarget.set(-0.5, -0.45, 0);
+        _storyCamBase.set(-0.5, 2.8, 30.2 * aspectPullback);
         break;
       case 'double-slit':
-        _storyTarget.set(0.0, -0.35, 0);
-        _storyCamBase.set(-2.6, 4.2, 31.6 * aspectPullback);
+        _storyTarget.set(-0.6, -0.35, 0);
+        _storyCamBase.set(-3.6, 4.2, 30.8 * aspectPullback);
         break;
       case 'einstein-photoelectric':
-        _storyTarget.set(0.2, -0.4, 0);
-        _storyCamBase.set(0.6, 3.6, 28.4 * aspectPullback);
+        _storyTarget.set(0.0, -0.4, 0);
+        _storyCamBase.set(0.4, 3.6, 27.6 * aspectPullback);
         break;
       case 'michelson-interferometer':
-        _storyTarget.set(0.2, -0.5, 0);
-        _storyCamBase.set(13.6 * aspectPullback, 12.2 * aspectPullback, 23.6 * aspectPullback);
+        _storyTarget.set(-0.2, -0.5, 0);
+        _storyCamBase.set(13.4 * aspectPullback, 12.2 * aspectPullback, 23.2 * aspectPullback);
         break;
       case 'fiber-optic':
-        _storyTarget.set(0.2, -0.35, 0);
-        _storyCamBase.set(0.4, 3.4, 32.0 * aspectPullback);
+        _storyTarget.set(-0.35, -0.35, 0);
+        _storyCamBase.set(-0.1, 3.4, 31.4 * aspectPullback);
         break;
       case 'ruby-laser':
-        _storyTarget.set(0.5, -0.35, 0);
-        _storyCamBase.set(1.1, 3.8, 31.6 * aspectPullback);
+        _storyTarget.set(0.15, -0.35, 0);
+        _storyCamBase.set(0.9, 3.8, 30.4 * aspectPullback);
+        break;
+      case 'newtons-rings':
+        _storyTarget.set(0.0, 0.2, 0);
+        _storyCamBase.set(0.2, 14.5 * aspectPullback, 24.8 * aspectPullback);
+        break;
+      case 'soap-bubble':
+        _storyTarget.set(0.0, 0.3, 0);
+        _storyCamBase.set(0.0, 3.2, 26.5 * aspectPullback);
+        break;
+      case 'compound-microscope':
+        _storyTarget.set(0.3, -0.2, 0);
+        _storyCamBase.set(0.4, 4.2, 28.5 * aspectPullback);
         break;
     }
 
@@ -1354,11 +1360,7 @@ export class OpticsStarfieldEngine {
     }
 
     const targetAlpha = 1 - Math.exp(-5.8 * dt);
-    if (immediate) {
-      this.currentLookTarget.copy(_storyTarget);
-    } else {
-      this.currentLookTarget.lerp(_storyTarget, targetAlpha);
-    }
+    this.currentLookTarget.lerp(_storyTarget, targetAlpha);
 
     _offsetVec.subVectors(_storyCamBase, _storyTarget);
     const baseRadius = Math.max(9.5, _offsetVec.length()) * this.currentZoom;
@@ -1376,12 +1378,8 @@ export class OpticsStarfieldEngine {
       this.currentLookTarget.z + baseRadius * Math.cos(pitch) * Math.cos(yaw),
     );
 
-    if (immediate) {
-      this.camera.position.copy(_finalCamGoal);
-    } else {
-      const camAlpha = this.isDragging ? 1 - Math.exp(-16.0 * dt) : 1 - Math.exp(-6.2 * dt);
-      this.camera.position.lerp(_finalCamGoal, camAlpha);
-    }
+    const camAlpha = this.isDragging ? 1 - Math.exp(-16.0 * dt) : 1 - Math.exp(-6.2 * dt);
+    this.camera.position.lerp(_finalCamGoal, camAlpha);
     this.camera.lookAt(this.currentLookTarget);
   }
 
@@ -1556,7 +1554,6 @@ export class OpticsStarfieldEngine {
   private updateFrame(dt: number) {
     const elapsed = this.clock.getElapsedTime();
     const state = this.callbacks.getPlaybackState();
-    const justEnteredLab = state.labMode && !this.inLabMode;
     this.inLabMode = state.labMode;
 
     // Dedicated Interactive 3D Optics Lab Mode: isolate precision bench, hide film star trails & labels
@@ -1594,7 +1591,7 @@ export class OpticsStarfieldEngine {
         this.bloomPass.radius = 0.32;
       }
 
-      this.updateLabCamera(state.labExperimentId, state.labInspectorOpen, dt, justEnteredLab);
+      this.updateLabCamera(state.labExperimentId, state.labInspectorOpen, dt);
       this.updateProjectedLabels(null, null, false);
       return;
     }
@@ -2192,6 +2189,34 @@ export class OpticsStarfieldEngine {
     this.renderer.domElement.style.cursor = 'grabbing';
   }
 
+  private raycastLabTargets(e: PointerEvent): LabPartData | null {
+    if (!this.inLabMode) return null;
+    this.updateMouseNdc(e);
+    this.labRaycaster.setFromCamera(_mouseNdc, this.camera);
+    const meshes = this.opticsLab3D.getActiveHitMeshes();
+    if (!meshes || meshes.length === 0) return null;
+    const hits = this.labRaycaster.intersectObjects(meshes, false);
+    if (hits.length > 0) {
+      const obj = hits[0].object;
+      if (obj.userData?.labPart) {
+        return obj.userData.labPart as LabPartData;
+      }
+      if (obj.userData?.isLabTarget) {
+        return {
+          partId: obj.userData.targetId,
+          targetId: obj.userData.targetId,
+          experimentId: obj.userData.expId,
+          expId: obj.userData.expId,
+          label: obj.userData.label,
+          hint: obj.userData.subtitle || '',
+          subtitle: obj.userData.subtitle || '',
+          paramKeys: obj.userData.paramKeys || [],
+        };
+      }
+    }
+    return null;
+  }
+
   private onPointerMove(e: PointerEvent) {
     if (this.isDragging) {
       const dx = e.clientX - this.lastPointerPos.x;
@@ -2212,32 +2237,16 @@ export class OpticsStarfieldEngine {
 
     if (this.inLabMode) {
       this.hoveredId = null;
-      const now = performance.now();
-      if (now - this.lastRaycastMs < 40) return;
-      this.lastRaycastMs = now;
-
-      this.updateMouseNdc(e);
-      this.labRaycaster.setFromCamera(_mouseNdc, this.camera);
-      const labMeshes = this.opticsLab3D.getActiveHitMeshes();
-      const labHits = this.labRaycaster.intersectObjects(labMeshes, false);
-
-      if (labHits.length > 0) {
-        const part = labHits[0].object.userData.labPart as LabInteractivePart | undefined;
-        if (part) {
-          this.hoveredLabPartId = part.partId;
-          this.opticsLab3D.setHoveredPart(part.partId);
-          this.renderer.domElement.style.cursor = 'pointer';
-          this.callbacks.onHoverLabPart?.(part, e.clientX, e.clientY);
-          return;
-        }
-      }
-
-      if (this.hoveredLabPartId !== null) {
-        this.hoveredLabPartId = null;
+      const labTarget = this.raycastLabTargets(e);
+      if (labTarget) {
+        this.renderer.domElement.style.cursor = 'pointer';
+        this.opticsLab3D.setHoveredPart(labTarget.partId);
+        this.callbacks.onLabTargetHover?.(labTarget, { x: e.clientX, y: e.clientY });
+      } else {
+        this.renderer.domElement.style.cursor = 'grab';
         this.opticsLab3D.setHoveredPart(null);
-        this.callbacks.onHoverLabPart?.(null, e.clientX, e.clientY);
+        this.callbacks.onLabTargetHover?.(null);
       }
-      this.renderer.domElement.style.cursor = 'grab';
       return;
     }
 
@@ -2264,29 +2273,24 @@ export class OpticsStarfieldEngine {
     this.isDragging = false;
     this.renderer.domElement.style.cursor = 'grab';
 
-    if (this.inLabMode) {
-      const dxLab = e.clientX - this.pointerDownPos.x;
-      const dyLab = e.clientY - this.pointerDownPos.y;
-      if (Math.hypot(dxLab, dyLab) > 6) return;
+    const dx = e.clientX - this.pointerDownPos.x;
+    const dy = e.clientY - this.pointerDownPos.y;
+    const isPureClick = Math.hypot(dx, dy) <= 6;
 
-      this.updateMouseNdc(e);
-      this.labRaycaster.setFromCamera(_mouseNdc, this.camera);
-      const labMeshes = this.opticsLab3D.getActiveHitMeshes();
-      const labHits = this.labRaycaster.intersectObjects(labMeshes, false);
-      if (labHits.length > 0) {
-        const part = labHits[0].object.userData.labPart as LabInteractivePart | undefined;
-        if (part) {
-          this.callbacks.onClickLabPart?.(part, e.clientX, e.clientY);
-          return;
+    if (this.inLabMode) {
+      if (isPureClick) {
+        const labTarget = this.raycastLabTargets(e);
+        if (labTarget) {
+          this.callbacks.onLabTargetClick?.(labTarget);
+        } else {
+          this.opticsLab3D.setHoveredPart(null);
+          this.callbacks.onLabCanvasClick?.();
         }
       }
-      this.callbacks.onClickLabEmpty?.();
       return;
     }
 
-    const dx = e.clientX - this.pointerDownPos.x;
-    const dy = e.clientY - this.pointerDownPos.y;
-    if (Math.hypot(dx, dy) > 6) return;
+    if (!isPureClick) return;
 
     this.updateMouseNdc(e);
     this.raycaster.setFromCamera(_mouseNdc, this.camera);

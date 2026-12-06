@@ -266,6 +266,15 @@ function inferRelatedExperiment(
   fallbackId?: LabExperimentId,
 ): LabExperimentId {
   const q = question.toLowerCase();
+  if (/牛顿环|等厚|平凸|香柏油|半波损失|暗斑/.test(q)) {
+    return 'newtons-rings';
+  }
+  if (/肥皂|泡泡|黑膜|薄膜干涉|马兰戈尼|随角异色|结构色/.test(q)) {
+    return 'soap-bubble';
+  }
+  if (/显微镜|物镜|目镜|阿贝|衍射极限|油镜|离焦|细胞|放大倍率|数值孔径.*显微/.test(q)) {
+    return 'compound-microscope';
+  }
   if (/光电|截止|逸出功|光子|爱因斯坦|金属|电子|紫外|光伏|cmos/.test(q)) {
     return 'einstein-photoelectric';
   }
@@ -493,6 +502,100 @@ function buildCuratedExploreFallback(
           '如果不装平行补偿板会发生什么？',
           '换用短波蓝紫光，测距灵敏度怎么变？',
         ],
+        sourceMode: zhihuRefs.length > 0 ? 'zhihu-live' : 'curated-fallback',
+        physicsSummary: phys.summary,
+        physicsCard: phys.card,
+      };
+    }
+
+    case 'newtons-rings': {
+      const paramsAir = { wavelength: 589, isWhiteLight: 0, curvatureRadius: 2.0, filmIndex: 1.0, centralGap: 0 };
+      const paramsOil = { wavelength: 589, isWhiteLight: 0, curvatureRadius: 2.0, filmIndex: 1.5, centralGap: 0 };
+      const paramsWhite = { wavelength: 589, isWhiteLight: 1, curvatureRadius: 2.0, filmIndex: 1.0, centralGap: 0 };
+      const actions: AiExploreAction[] = [
+        {
+          type: 'set_lab',
+          experimentId: 'newtons-rings',
+          params: paramsWhite,
+          label: '开启白光模式 · 观察自然光虹彩牛顿环',
+          description: '中心保持零级黑斑，外围呈现多级彩色虹环并逐渐白化',
+        },
+        {
+          type: 'contrast_lab',
+          experimentId: 'newtons-rings',
+          label: 'A/B 对比：空气膜(n=1.00) vs 香柏油(n=1.50)',
+          stepA: { label: '空气膜 n=1.00', params: paramsAir },
+          stepB: { label: '滴入油膜 n=1.50（环收缩）', params: paramsOil },
+        },
+      ];
+      const phys = summarizeFirstLabAction(actions);
+      return {
+        answer: `**牛顿环中心呈暗斑源于空气-玻璃界面的 $\\lambda/2$ 半波损失，环径按 $\\sqrt{k}$ 严格内疏外密。**\n\n$$\\begin{gathered} \\Delta = 2 n e(r) + \\frac{\\lambda}{2} \\\\[3pt] r_k = \\sqrt{\\frac{k R \\lambda}{n}} \\end{gathered}$$\n\n- **中心暗斑**：接触点厚度为 $0$，但底板反射附加 $\\lambda/2$ 半波损失，两反射光严格反相相消。\n- **滴液收缩**：向空气隙滴入折射率 $n=1.50$ 的香柏油后，所有暗环半径精确缩小为 $1/\\sqrt{n}$。`,
+        actions,
+        zhihuRefs: refs,
+        followUps: ['开启白光看自然光彩环', '抬升中心间隙圆环会扩张还是收缩？', '工业上如何用牛顿环检测纳米级面形误差？'],
+        sourceMode: zhihuRefs.length > 0 ? 'zhihu-live' : 'curated-fallback',
+        physicsSummary: phys.summary,
+        physicsCard: phys.card,
+      };
+    }
+
+    case 'soap-bubble': {
+      const paramsRainbow = { baseThickness: 340, gravityDrain: 55, soapIndex: 1.34, marangoniSpeed: 40 };
+      const paramsBlack = { baseThickness: 22, gravityDrain: 65, soapIndex: 1.34, marangoniSpeed: 30 };
+      const actions: AiExploreAction[] = [
+        {
+          type: 'set_lab',
+          experimentId: 'soap-bubble',
+          params: paramsBlack,
+          label: '切至 22 nm 极薄区 · 观察破裂前牛顿黑膜',
+          description: '顶部膜厚远小于可见光波长，因半波损失产生全波段相消消光',
+        },
+        {
+          type: 'contrast_lab',
+          experimentId: 'soap-bubble',
+          label: 'A/B 对比：经典彩虹膜(340nm) vs 牛顿黑膜(22nm)',
+          stepA: { label: '340 nm 彩虹干涉', params: paramsRainbow },
+          stepB: { label: '22 nm 牛顿黑膜', params: paramsBlack },
+        },
+      ];
+      const phys = summarizeFirstLabAction(actions);
+      return {
+        answer: `**肥皂泡绚丽流彩是纳米薄膜结构色干涉，破裂前的「牛顿黑膜」正是全波段相消的直接证据。**\n\n$$\\begin{gathered} \\Delta = 2 n d\\cos\\theta_t + \\frac{\\lambda}{2} \\\\[3pt] R(\\lambda) = \\sin^2\\!\\left(\\frac{2\\pi n d\\cos\\theta_t}{\\lambda}\\right) \\end{gathered}$$\n\n- **随角异色**：旋转 3D 视角改变入射角 $\\theta_i$ 与折射角 $\\theta_t$，各波长反射峰实时漂移。\n- **牛顿黑膜**：重力排液使顶部薄至 $d < 35\\,\\mathrm{nm}$ 时，光程差只剩半波损失，所有可见光几乎完全相消。`,
+        actions,
+        zhihuRefs: refs,
+        followUps: ['为什么转动视角泡泡颜色会流动变化？', '泡泡太厚时为什么会退化成银白色？', '马兰戈尼涡流是怎么驱动的？'],
+        sourceMode: zhihuRefs.length > 0 ? 'zhihu-live' : 'curated-fallback',
+        physicsSummary: phys.summary,
+        physicsCard: phys.card,
+      };
+    }
+
+    case 'compound-microscope': {
+      const paramsDry = { stageFocus: 0, objectiveMag: 40, numericalAperture: 0.25, wavelength: 550 };
+      const paramsOil = { stageFocus: 0, objectiveMag: 100, numericalAperture: 1.25, wavelength: 420 };
+      const actions: AiExploreAction[] = [
+        {
+          type: 'set_lab',
+          experimentId: 'compound-microscope',
+          params: paramsOil,
+          label: '切换油镜 NA=1.25 + 蓝紫光 · 逼近阿贝极限',
+          description: '分辨极限压缩至 0.20 μm，目镜视野内精细微米双线瞬间清晰分开',
+        },
+        {
+          type: 'contrast_lab',
+          experimentId: 'compound-microscope',
+          label: 'A/B 对比：低 NA 干镜(0.25) vs 高分辨油镜(1.25)',
+          stepA: { label: '干镜 NA=0.25（衍射模糊）', params: paramsDry },
+          stepB: { label: '油镜 NA=1.25（清晰分辨）', params: paramsOil },
+        },
+      ];
+      const phys = summarizeFirstLabAction(actions);
+      return {
+        answer: `**光学显微镜的清晰度瓶颈不在放大倍率，而在光的波动衍射锁死的阿贝分辨率极限。**\n\n$$\\begin{gathered} \\frac{1}{u_o} + \\frac{1}{v_o} = \\frac{1}{f_o} \\\\[3pt] d_{\\min} = \\frac{0.61\\lambda}{\\mathrm{NA}} \\end{gathered}$$\n\n- **两级倒立放大**：短焦物镜先成倒立放大实像，长焦目镜将其二次放大为倒立虚像。\n- **突破分辨瓶颈**：单纯加倍率只会导致“空放大”，必须增大物镜数值孔径 $\\mathrm{NA}$（如浸油镜）或缩短波长 $\\lambda$ 才能压低 $d_{\\min}$。`,
+        actions,
+        zhihuRefs: refs,
+        followUps: ['为什么高倍生物显微镜要滴香柏油？', '电子显微镜是如何打破阿贝光学极限的？', '离焦时弥散圆是如何让视野变模糊的？'],
         sourceMode: zhihuRefs.length > 0 ? 'zhihu-live' : 'curated-fallback',
         physicsSummary: phys.summary,
         physicsCard: phys.card,
@@ -853,13 +956,16 @@ export async function generateAiLearningPath(params: {
 用户身份：${params.audienceKey === 'highschool' ? '高中生/物理竞赛备考' : params.audienceKey === 'undergrad' ? '理工科大学生/光电专业' : params.audienceKey === 'curious' ? '硬核科普爱好者' : '自定义学习目标'}
 用户特别想探索的问题/目标：${goal || '系统建立从几何光学、波动干涉到量子与激光的完整物理直觉'}
 
-可用的 6 组 3D 实验台 ID 及其合法参数范围：
+可用的 9 组 3D 实验台 ID 及其合法参数范围：
 - newton-prism: incidentAngle(20~75), refractiveIndex(1.35~1.9), dispersion(0.02~0.12)
 - double-slit: wavelength(380~750), slitSeparation(0.1~0.8), screenDistance(0.5~2.5)
 - einstein-photoelectric: wavelength(200~700), workFunction(2.14~5.65), intensity(10~100)
 - michelson-interferometer: mirrorShift(0~2000), wavelength(400~700)
 - fiber-optic: entryAngle(0~65), coreIndex(1.45~1.8), claddingIndex(1.2~1.6 且 <= coreIndex-0.02)
 - ruby-laser: pumpPower(0~100), reflectivity(50~99), wavelength(532~694)
+- newtons-rings: wavelength(380~700), isWhiteLight(0或1), curvatureRadius(0.8~4.5), filmIndex(1.0~1.5), centralGap(0~600)
+- soap-bubble: baseThickness(15~1200), gravityDrain(0~100), soapIndex(1.33~1.5), marangoniSpeed(0~100)
+- compound-microscope: stageFocus(-1.0~1.0), objectiveMag(10~100), numericalAperture(0.25~1.3), wavelength(400~680)
 
 对应 scientistId：newton, young, einstein, michelson, kao, maiman, maxwell, planck, huygens, fresnel。
 

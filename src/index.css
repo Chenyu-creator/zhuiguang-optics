@@ -37,6 +37,38 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Universal high-end dark minimalist scrollbar (Eliminates all native white scrollbars) */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.16);
+  border-radius: 9999px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.32);
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
 /* Custom sleek dark scrollbar for dossier & directory drawers */
 .optics-scroll::-webkit-scrollbar {
   width: 5px;
@@ -44,16 +76,59 @@
 }
 
 .optics-scroll::-webkit-scrollbar-track {
-  background: rgba(255, 255, 255, 0.03);
+  background: rgba(255, 255, 255, 0.02);
 }
 
 .optics-scroll::-webkit-scrollbar-thumb {
-  background: rgba(245, 211, 142, 0.28);
-  border-radius: 3px;
+  background: rgba(245, 211, 142, 0.24);
+  border-radius: 9999px;
 }
 
 .optics-scroll::-webkit-scrollbar-thumb:hover {
-  background: rgba(245, 211, 142, 0.48);
+  background: rgba(245, 211, 142, 0.44);
+}
+
+/* Rich physics KaTeX formula plaque card */
+.rich-math-block {
+  margin: 0.45rem 0;
+  padding: 0.45rem 0.65rem;
+  border-radius: 0.65rem;
+  background: rgba(3, 6, 16, 0.92);
+  border: 1px solid rgba(245, 211, 142, 0.22);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.05), 0 4px 16px rgba(0, 0, 0, 0.5);
+  text-align: center;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.rich-math-block::-webkit-scrollbar {
+  display: none;
+}
+
+.rich-math-block .katex-display {
+  font-size: 0.86em;
+  margin: 0.25em 0;
+  padding: 0.1rem 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.rich-math-block .katex-display::-webkit-scrollbar {
+  display: none;
+}
+
+.rich-math-block .katex {
+  font-size: 0.94rem;
+  line-height: 1.38;
+  color: #FFF5D6;
+}
+
+.rich-math-inline .katex {
+  font-size: 0.95em;
+  color: #F5D38E;
 }
 
 /* Publication-grade KaTeX mathematical formula showcase */

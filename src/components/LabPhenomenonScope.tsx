@@ -109,7 +109,7 @@ export function LabPhenomenonScope({ experimentId, params }: LabPhenomenonScopeP
       let tirCount = 0;
 
       for (let nm = 400; nm <= 690; nm += 2) {
-        const nLam = computeCauchyIndex(n0, disp, nm);
+        const nLam = computeCauchyIndex(nm, n0, disp);
         const solved = solvePrismRay(theta1, nLam);
         const tir = solved.totalInternalReflection;
         if (tir) tirCount++;
@@ -1090,8 +1090,8 @@ export function LabPhenomenonScope({ experimentId, params }: LabPhenomenonScopeP
       const th1 = params.incidentAngle ?? 48;
       const n0 = params.refractiveIndex ?? 1.56;
       const disp = params.dispersion ?? 0.075;
-      const red = solvePrismRay(th1, computeCauchyIndex(n0, disp, 650));
-      const vio = solvePrismRay(th1, computeCauchyIndex(n0, disp, 415));
+      const red = solvePrismRay(th1, computeCauchyIndex(650, n0, disp));
+      const vio = solvePrismRay(th1, computeCauchyIndex(415, n0, disp));
       const spread = vio.totalInternalReflection ? null : Math.abs(vio.deviationDeg - red.deviationDeg);
       title = '三棱镜 · 光谱接收屏与色散曲线';
       badge = spread !== null ? `展宽 ${spread.toFixed(1)}°` : '短波全反射';

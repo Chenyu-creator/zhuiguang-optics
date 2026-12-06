@@ -92,7 +92,7 @@ export class OpticsLab3D {
   private interactiveTargets: LabInteractiveTarget[] = [];
   private hoverReticleBox!: THREE.LineSegments;
 
-  // 3D CAD Mechanical Exploded View state & golden assembly guide lines
+  // 3D CAD Mechanical Exploded View state
   private explodeTarget = 0;
   private explodeCurrent = 0;
   private lastExplodeElapsed = -1;
@@ -100,9 +100,6 @@ export class OpticsLab3D {
   private explodeApplied = new WeakMap<THREE.Object3D, THREE.Vector3>();
   private opticalEphemera = new Set<THREE.Object3D>();
   private prevVisBeforeExplode = new Map<THREE.Object3D, boolean>();
-  private explodeGuideLines!: THREE.LineSegments;
-  private explodeGuidePos!: Float32Array;
-  private explodeGuideMat!: THREE.LineBasicMaterial;
 
   // --- Lab 1: Newton Prism Dispersion ---
   private prismIncidentCore!: THREE.Mesh;
@@ -213,23 +210,6 @@ export class OpticsLab3D {
     this.hoverReticleBox.visible = false;
     this.hoverReticleBox.renderOrder = 999;
     this.root.add(this.hoverReticleBox);
-
-    // Subtle champagne-gold CAD assembly guide lines displayed during Exploded View
-    const maxGuidePairs = 140;
-    this.explodeGuidePos = new Float32Array(maxGuidePairs * 2 * 3);
-    const guideGeo = new THREE.BufferGeometry();
-    guideGeo.setAttribute('position', new THREE.BufferAttribute(this.explodeGuidePos, 3));
-    guideGeo.setDrawRange(0, 0);
-    this.explodeGuideMat = new THREE.LineBasicMaterial({
-      color: 0xF5D38E,
-      transparent: true,
-      opacity: 0,
-      depthWrite: false,
-    });
-    this.explodeGuideLines = new THREE.LineSegments(guideGeo, this.explodeGuideMat);
-    this.explodeGuideLines.visible = false;
-    this.explodeGuideLines.renderOrder = 950;
-    this.root.add(this.explodeGuideLines);
 
     this.buildNewtonPrismLab();
     this.buildDoubleSlitLab();
@@ -3306,6 +3286,7 @@ export class OpticsLab3D {
     );
     interFrame.rotation.y = -Math.PI / 2;
     interFrame.position.set(1.6, 0, 0);
+    this.opticalEphemera.add(interFrame);
     g.add(interFrame);
 
     this.cmInterImageMesh = new THREE.Mesh(
@@ -3672,7 +3653,6 @@ export class OpticsLab3D {
     this.root.visible = visible;
     if (!visible) {
       this.hoverReticleBox.visible = false;
-      this.explodeGuideLines.visible = false;
       for (const grp of this.labGroups.values()) {
         if (grp) {
           this.restoreGroupExplode(grp);
@@ -3743,10 +3723,8 @@ export class OpticsLab3D {
     if (eased > 0.002 && activeGroup) {
       this.benchGroup.position.y = -0.78 * eased;
       const hideEphemera = eased > 0.035;
-      let segCount = 0;
-      const maxSegs = this.explodeGuidePos.length / 6;
 
-      // 在爆炸拆解图模式下隐藏所有非实体光线/粒子/波前（包括子级嵌套对象）
+      // 在爆炸拆解图模式下隐藏所有非实体光线/粒子/波前/虚框（仅展示纯净 3D 光学实体器件）
       if (hideEphemera) {
         activeGroup.traverse((obj) => {
           if (this.opticalEphemera.has(obj) && obj.visible) {
@@ -3767,39 +3745,11 @@ export class OpticsLab3D {
         const oy = baseOffset.y * eased;
         const oz = baseOffset.z * eased;
 
-        // Draw subtle golden CAD assembly guide line for real visible hardware components only
-        if (
-          segCount < maxSegs &&
-          child.visible &&
-          !child.userData.isLabTarget &&
-          baseOffset.lengthSq() > 0.25
-        ) {
-          const rx = child.position.x;
-          const ry = child.position.y;
-          const rz = child.position.z;
-          const p = segCount * 6;
-          this.explodeGuidePos[p] = rx;
-          this.explodeGuidePos[p + 1] = ry;
-          this.explodeGuidePos[p + 2] = rz;
-          this.explodeGuidePos[p + 3] = rx + ox;
-          this.explodeGuidePos[p + 4] = ry + oy;
-          this.explodeGuidePos[p + 5] = rz + oz;
-          segCount++;
-        }
-
         child.position.x += ox;
         child.position.y += oy;
         child.position.z += oz;
         applied.set(ox, oy, oz);
       }
-
-      const gAttr = this.explodeGuideLines.geometry.getAttribute('position') as THREE.BufferAttribute;
-      gAttr.needsUpdate = true;
-      this.explodeGuideLines.geometry.setDrawRange(0, segCount * 2);
-      this.explodeGuideMat.opacity = eased * 0.34;
-      this.explodeGuideLines.visible = segCount > 0 && eased > 0.03;
-    } else {
-      this.explodeGuideLines.visible = false;
     }
   }
 

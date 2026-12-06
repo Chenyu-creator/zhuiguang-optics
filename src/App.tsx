@@ -63,6 +63,9 @@ export default function App() {
   const [isLabInspectorOpen, setIsLabInspectorOpen] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 1024 : true,
   );
+  const [isLabExploded, setIsLabExploded] = useState(false);
+  const [explodeGuideVisible, setExplodeGuideVisible] = useState(false);
+  const explodeTimersRef = useRef<number[]>([]);
   const [directTuneTarget, setDirectTuneTarget] = useState<DirectTuneTargetInfo | null>(null);
   const [hoveredLabTarget, setHoveredLabTarget] = useState<DirectTuneTargetInfo | null>(null);
   const [hoveredLabTargetScreenPos, setHoveredLabTargetScreenPos] = useState<
@@ -87,6 +90,7 @@ export default function App() {
     labExperimentId: 'newton-prism' as LabExperimentId,
     labParams: getDefaultLabParams('newton-prism'),
     labInspectorOpen: true,
+    labExploded: false,
   });
 
   useEffect(() => {
@@ -99,6 +103,7 @@ export default function App() {
     playbackRef.current.labExperimentId = labExperimentId;
     playbackRef.current.labParams = labParamsByExp[labExperimentId];
     playbackRef.current.labInspectorOpen = isLabInspectorOpen;
+    playbackRef.current.labExploded = isLabExploded;
   }, [
     isPlaying,
     hasStarted,
@@ -109,7 +114,62 @@ export default function App() {
     labExperimentId,
     labParamsByExp,
     isLabInspectorOpen,
+    isLabExploded,
   ]);
+
+  const clearExplodeTimers = useCallback(() => {
+    explodeTimersRef.current.forEach((id) => window.clearTimeout(id));
+    explodeTimersRef.current = [];
+  }, []);
+
+  // 每次进入 3D 实验台或切换实验时，自动演示「正常 → 快速展开爆炸图 → 平滑复原」并高亮引导用户看见「爆炸图」按钮
+  useEffect(() => {
+    clearExplodeTimers();
+    if (!isLabMode) {
+      setIsLabExploded(false);
+      setExplodeGuideVisible(false);
+      playbackRef.current.labExploded = false;
+      engineRef.current?.snapLabExplode(0);
+      return;
+    }
+
+    // 起始态严格归零（完整装配状态）
+    engineRef.current?.snapLabExplode(0);
+    setIsLabExploded(false);
+    playbackRef.current.labExploded = false;
+    setExplodeGuideVisible(false);
+
+    // 260ms 后快速展开为 3D 爆炸图，并点亮「爆炸图」按钮引导气泡
+    const tOpen = window.setTimeout(() => {
+      setIsLabExploded(true);
+      playbackRef.current.labExploded = true;
+      setExplodeGuideVisible(true);
+    }, 260);
+
+    // 2450ms 后平滑合拢恢复正常光路，方便用户直接观察实验现象
+    const tClose = window.setTimeout(() => {
+      setIsLabExploded(false);
+      playbackRef.current.labExploded = false;
+    }, 2450);
+
+    // 按钮引导提示停留至 5600ms 后淡出，确保用户清晰看见爆炸图按钮位置
+    const tHideGuide = window.setTimeout(() => {
+      setExplodeGuideVisible(false);
+    }, 5600);
+
+    explodeTimersRef.current = [tOpen, tClose, tHideGuide];
+    return () => clearExplodeTimers();
+  }, [isLabMode, labExperimentId, clearExplodeTimers]);
+
+  const handleToggleLabExploded = useCallback(() => {
+    clearExplodeTimers();
+    setExplodeGuideVisible(false);
+    setIsLabExploded((prev) => {
+      const next = !prev;
+      playbackRef.current.labExploded = next;
+      return next;
+    });
+  }, [clearExplodeTimers]);
 
   // Initialize unified original-BGM audio engine + real-time 3D WebGL optical modeling engine
   useEffect(() => {
@@ -643,10 +703,14 @@ export default function App() {
         params={labParamsByExp[labExperimentId]}
         isOrbitOffset={isOrbitOffset}
         isInspectorOpen={isLabInspectorOpen}
+        isExploded={isLabExploded}
+        explodeGuideVisible={explodeGuideVisible}
         directTuneTarget={directTuneTarget}
         hoveredTarget={hoveredLabTarget}
         hoveredTargetScreenPos={hoveredLabTargetScreenPos}
         onCloseDirectTune={() => setDirectTuneTarget(null)}
+        onDismissExplodeGuide={() => setExplodeGuideVisible(false)}
+        onToggleExploded={handleToggleLabExploded}
         onExit={() => void handleExitLab()}
         onSelectExperiment={handleSelectLabExperiment}
         onChangeParam={handleChangeLabParam}

@@ -92,6 +92,16 @@ export class OpticsLab3D {
   private interactiveTargets: LabInteractiveTarget[] = [];
   private hoverReticleBox!: THREE.LineSegments;
 
+  // 3D CAD Mechanical Exploded View state & golden assembly guide lines
+  private explodeTarget = 0;
+  private explodeCurrent = 0;
+  private lastExplodeElapsed = -1;
+  private explodeOffsets = new WeakMap<THREE.Object3D, THREE.Vector3>();
+  private explodeApplied = new WeakMap<THREE.Object3D, THREE.Vector3>();
+  private explodeGuideLines!: THREE.LineSegments;
+  private explodeGuidePos!: Float32Array;
+  private explodeGuideMat!: THREE.LineBasicMaterial;
+
   // --- Lab 1: Newton Prism Dispersion ---
   private prismIncidentCore!: THREE.Mesh;
   private prismIncidentSheath!: THREE.Mesh;
@@ -201,6 +211,23 @@ export class OpticsLab3D {
     this.hoverReticleBox.visible = false;
     this.hoverReticleBox.renderOrder = 999;
     this.root.add(this.hoverReticleBox);
+
+    // Subtle champagne-gold CAD assembly guide lines displayed during Exploded View
+    const maxGuidePairs = 140;
+    this.explodeGuidePos = new Float32Array(maxGuidePairs * 2 * 3);
+    const guideGeo = new THREE.BufferGeometry();
+    guideGeo.setAttribute('position', new THREE.BufferAttribute(this.explodeGuidePos, 3));
+    guideGeo.setDrawRange(0, 0);
+    this.explodeGuideMat = new THREE.LineBasicMaterial({
+      color: 0xF5D38E,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+    });
+    this.explodeGuideLines = new THREE.LineSegments(guideGeo, this.explodeGuideMat);
+    this.explodeGuideLines.visible = false;
+    this.explodeGuideLines.renderOrder = 950;
+    this.root.add(this.explodeGuideLines);
 
     this.buildNewtonPrismLab();
     this.buildDoubleSlitLab();
@@ -327,10 +354,78 @@ export class OpticsLab3D {
     this.hoverReticleBox.visible = true;
   }
 
+  public setExploded(exploded: boolean): void {
+    this.explodeTarget = exploded ? 1 : 0;
+  }
+
+  public snapExplodeProgress(amount: number): void {
+    const clamped = Math.max(0, Math.min(1, amount));
+    this.explodeCurrent = clamped;
+    this.explodeTarget = clamped;
+  }
+
+  private restoreGroupExplode(group: THREE.Group | undefined): void {
+    if (!group) return;
+    for (let i = 0; i < group.children.length; i++) {
+      const child = group.children[i];
+      const applied = this.explodeApplied.get(child);
+      if (applied && (applied.x !== 0 || applied.y !== 0 || applied.z !== 0)) {
+        child.position.sub(applied);
+        applied.set(0, 0, 0);
+      }
+    }
+  }
+
   private registerLab(id: LabExperimentId, group: THREE.Group) {
     group.visible = false;
     this.labGroups.set(id, group);
     this.root.add(group);
+
+    // Precompute clean CAD mechanical exploded-view vector for each direct child
+    group.updateMatrixWorld(true);
+    const isVerticalStack = id === 'newtons-rings' || id === 'soap-bubble';
+    const box = new THREE.Box3();
+    const center = new THREE.Vector3();
+
+    for (let i = 0; i < group.children.length; i++) {
+      const child = group.children[i];
+      box.setFromObject(child);
+      if (box.isEmpty()) {
+        center.copy(child.position);
+      } else {
+        box.getCenter(center);
+      }
+
+      const cx = center.x;
+      const cy = center.y;
+      const cz = center.z;
+      const offset = new THREE.Vector3();
+
+      if (isVerticalStack) {
+        if (cy > 0.3) {
+          offset.set(cx * 0.34, 1.05 + Math.min(1.9, cy * 0.55), cz * 0.34);
+        } else if (cy >= -0.85) {
+          offset.set(cx * 0.28, 0.52 + (cy + 0.85) * 0.42, cz * 0.28);
+        } else {
+          offset.set(cx * 0.16, -0.32, cz * 0.16);
+        }
+      } else {
+        const radialLen = Math.hypot(cx, cz);
+        const centralLift = radialLen < 1.1 ? 0.72 : 0;
+        offset.set(
+          cx * 0.44,
+          0.38 + Math.max(0, cy + 1.4) * 0.34 + centralLift,
+          cz * 0.52,
+        );
+      }
+
+      // Clamp displacement so every exploded component stays gracefully framed in viewport
+      if (offset.length() > 3.6) {
+        offset.setLength(3.6);
+      }
+      this.explodeOffsets.set(child, offset);
+      this.explodeApplied.set(child, new THREE.Vector3());
+    }
   }
 
   /** Aligns a unit-height (length=1 along +Y) cylinder mesh cleanly from point A to point B */
@@ -3485,24 +3580,39 @@ export class OpticsLab3D {
     params: LabParamValues,
     elapsed: number,
   ) {
+    // 1. Restore any previously applied explosion offset BEFORE physics updates run
+    if (this.activeId) {
+      this.restoreGroupExplode(this.labGroups.get(this.activeId));
+    }
+    this.benchGroup.position.y = 0;
+
     this.root.visible = visible;
     if (!visible) {
       this.hoverReticleBox.visible = false;
+      this.explodeGuideLines.visible = false;
       for (const grp of this.labGroups.values()) {
-        if (grp) grp.visible = false;
+        if (grp) {
+          this.restoreGroupExplode(grp);
+          grp.visible = false;
+        }
       }
       this.activeId = null;
+      this.lastExplodeElapsed = elapsed;
       return;
     }
 
     if (this.activeId !== experimentId) {
       for (const [id, grp] of this.labGroups.entries()) {
-        if (grp) grp.visible = id === experimentId;
+        if (grp) {
+          this.restoreGroupExplode(grp);
+          grp.visible = id === experimentId;
+        }
       }
       this.activeId = experimentId;
       this.setHoveredPart(null);
     }
 
+    // 2. Run pure physical simulation & raytracing at exact assembled coordinates
     switch (experimentId) {
       case 'newton-prism':
         this.updateNewtonPrismLab(params);
@@ -3531,6 +3641,70 @@ export class OpticsLab3D {
       case 'compound-microscope':
         this.updateMicroscopeLab(params, elapsed);
         break;
+    }
+
+    // 3. Smoothly advance Exploded View progress and apply CAD displacement + golden guide lines
+    const dt =
+      this.lastExplodeElapsed < 0
+        ? 0.016
+        : Math.min(0.08, Math.max(0.001, elapsed - this.lastExplodeElapsed));
+    this.lastExplodeElapsed = elapsed;
+    const speed = this.explodeTarget > this.explodeCurrent ? 7.2 : 5.8;
+    this.explodeCurrent += (this.explodeTarget - this.explodeCurrent) * Math.min(1, dt * speed);
+    if (Math.abs(this.explodeTarget - this.explodeCurrent) < 0.002) {
+      this.explodeCurrent = this.explodeTarget;
+    }
+
+    const eased = 1 - Math.pow(1 - this.explodeCurrent, 3);
+    const activeGroup = this.labGroups.get(experimentId);
+    if (eased > 0.002 && activeGroup) {
+      this.benchGroup.position.y = -0.78 * eased;
+      let segCount = 0;
+      const maxSegs = this.explodeGuidePos.length / 6;
+
+      for (let i = 0; i < activeGroup.children.length; i++) {
+        const child = activeGroup.children[i];
+        const baseOffset = this.explodeOffsets.get(child);
+        const applied = this.explodeApplied.get(child);
+        if (!baseOffset || !applied) continue;
+
+        const ox = baseOffset.x * eased;
+        const oy = baseOffset.y * eased;
+        const oz = baseOffset.z * eased;
+
+        // Draw subtle golden CAD assembly guide line for real visible components
+        if (
+          segCount < maxSegs &&
+          child.visible &&
+          !child.userData.isLabTarget &&
+          baseOffset.lengthSq() > 0.25
+        ) {
+          const rx = child.position.x;
+          const ry = child.position.y;
+          const rz = child.position.z;
+          const p = segCount * 6;
+          this.explodeGuidePos[p] = rx;
+          this.explodeGuidePos[p + 1] = ry;
+          this.explodeGuidePos[p + 2] = rz;
+          this.explodeGuidePos[p + 3] = rx + ox;
+          this.explodeGuidePos[p + 4] = ry + oy;
+          this.explodeGuidePos[p + 5] = rz + oz;
+          segCount++;
+        }
+
+        child.position.x += ox;
+        child.position.y += oy;
+        child.position.z += oz;
+        applied.set(ox, oy, oz);
+      }
+
+      const gAttr = this.explodeGuideLines.geometry.getAttribute('position') as THREE.BufferAttribute;
+      gAttr.needsUpdate = true;
+      this.explodeGuideLines.geometry.setDrawRange(0, segCount * 2);
+      this.explodeGuideMat.opacity = eased * 0.34;
+      this.explodeGuideLines.visible = segCount > 0 && eased > 0.03;
+    } else {
+      this.explodeGuideLines.visible = false;
     }
   }
 

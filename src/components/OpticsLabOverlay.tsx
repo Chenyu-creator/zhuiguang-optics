@@ -14,12 +14,9 @@ import {
   Lightbulb,
   Sparkles,
   Send,
-  Search,
-  Users,
-  ChevronRight,
-  HelpCircle,
   Play,
   ExternalLink,
+  Layers,
 } from 'lucide-react';
 import {
   OPTICS_LAB_PRESETS,
@@ -32,13 +29,6 @@ import {
   type LabParamValues,
 } from '../data/opticsLabPresets';
 import {
-  OPTICS_SCIENTISTS,
-  OPTICS_ERAS,
-  getScientistDedicatedLab,
-  type OpticsScientist,
-  type OpticalBranch,
-} from '../data/opticsScientists';
-import {
   queryAiMentor,
   getRecommendedQuestions,
   fetchLiveZhihuInsights,
@@ -49,6 +39,7 @@ import {
 } from '../services/aiMentorService';
 import { pickBestVideoMimeType } from '../utils/labMediaExport';
 import { RichPhysicsText } from './RichPhysicsText';
+import { LabPhenomenonScope } from './LabPhenomenonScope';
 
 export interface DirectTuneTargetInfo {
   targetId: string;
@@ -67,10 +58,14 @@ interface OpticsLabOverlayProps {
   params: LabParamValues;
   isOrbitOffset: boolean;
   isInspectorOpen: boolean;
+  isExploded: boolean;
+  explodeGuideVisible: boolean;
   directTuneTarget: DirectTuneTargetInfo | null;
   hoveredTarget: DirectTuneTargetInfo | null;
   hoveredTargetScreenPos?: { x: number; y: number };
   onCloseDirectTune: () => void;
+  onDismissExplodeGuide: () => void;
+  onToggleExploded: () => void;
   onExit: () => void;
   onSelectExperiment: (id: LabExperimentId) => void;
   onChangeParam: (key: string, value: number) => void;
@@ -107,10 +102,14 @@ export function OpticsLabOverlay({
   params,
   isOrbitOffset,
   isInspectorOpen,
+  isExploded,
+  explodeGuideVisible,
   directTuneTarget,
   hoveredTarget,
   hoveredTargetScreenPos,
   onCloseDirectTune,
+  onDismissExplodeGuide,
+  onToggleExploded,
   onExit,
   onSelectExperiment,
   onChangeParam,
@@ -131,11 +130,6 @@ export function OpticsLabOverlay({
 
   // Inspector Tabs: 'params' | 'zhihu' | 'ai'
   const [activeTab, setActiveTab] = useState<InspectorTab>('params');
-
-  // 53 Scientists Dedicated 3D Lab Selector Modal
-  const [scientistModalOpen, setScientistModalOpen] = useState(false);
-  const [sciSearch, setSciSearch] = useState('');
-  const [sciBranchFilter, setSciBranchFilter] = useState<OpticalBranch | 'all'>('all');
 
   // Poster export popover state
   const [posterPanelOpen, setPosterPanelOpen] = useState(false);
@@ -205,11 +199,12 @@ export function OpticsLabOverlay({
       }
       if (e.key === 'r' || e.key === 'R') {
         onResetCamera();
+      } else if (e.key === 'e' || e.key === 'E') {
+        onToggleExploded();
       } else if (e.key === 'h' || e.key === 'H') {
         onToggleInspector();
       } else if (e.key === 'Escape') {
-        if (scientistModalOpen) setScientistModalOpen(false);
-        else if (directTuneTarget) onCloseDirectTune();
+        if (directTuneTarget) onCloseDirectTune();
         else if (posterPanelOpen) setPosterPanelOpen(false);
         else onExit();
       }
@@ -219,9 +214,9 @@ export function OpticsLabOverlay({
   }, [
     visible,
     onResetCamera,
+    onToggleExploded,
     onToggleInspector,
     onExit,
-    scientistModalOpen,
     directTuneTarget,
     posterPanelOpen,
     onCloseDirectTune,
@@ -341,21 +336,6 @@ export function OpticsLabOverlay({
     }
   };
 
-  // Filtered scientists for 53-scientist modal
-  const filteredScientists = useMemo(() => {
-    const q = sciSearch.trim().toLowerCase();
-    return OPTICS_SCIENTISTS.filter((s) => {
-      const matchBranch = sciBranchFilter === 'all' || s.branch === sciBranchFilter;
-      const matchQuery =
-        !q ||
-        s.name.toLowerCase().includes(q) ||
-        s.englishName.toLowerCase().includes(q) ||
-        s.coreAchievement.toLowerCase().includes(q) ||
-        s.discoveryYearLabel.includes(q);
-      return matchBranch && matchQuery;
-    });
-  }, [sciSearch, sciBranchFilter]);
-
   if (!visible) return null;
 
   return (
@@ -392,18 +372,44 @@ export function OpticsLabOverlay({
         </div>
 
         {/* Right: Single-Row Compact Floating Pill (Zero Multi-Row Wrapping) */}
-        <div className="flex items-center gap-1 pointer-events-auto rounded-full border border-white/10 bg-[#060B16]/85 backdrop-blur-xl p-1 shadow-[0_8px_32px_rgba(0,0,0,0.7)] shrink-0">
-          {/* 53 Scientists 3D Lab Directory */}
-          <button
-            type="button"
-            onClick={() => setScientistModalOpen(true)}
-            className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs text-[#E5ECF6] hover:bg-white/[0.08] hover:text-[#FFFDF7] transition-colors cursor-pointer"
-            title="查看 53 位光学科学家专属 3D 实验台目录"
-          >
-            <Users className="w-3.5 h-3.5 text-[#F5D38E]" />
-            <span className="hidden xl:inline">53位科学家</span>
-            <span className="hidden sm:inline xl:hidden">科学家</span>
-          </button>
+        <div className="relative flex items-center gap-1 pointer-events-auto rounded-full border border-white/10 bg-[#060B16]/85 backdrop-blur-xl p-1 shadow-[0_8px_32px_rgba(0,0,0,0.7)] shrink-0">
+          {/* 3D Exploded View Toggle Button + Spotlight Opening Coachmark */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={onToggleExploded}
+              className={`relative inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium transition-all cursor-pointer ${
+                isExploded
+                  ? 'bg-[#F5D38E] text-[#060912] font-semibold shadow-[0_0_18px_rgba(245,211,142,0.6)]'
+                  : explodeGuideVisible
+                    ? 'bg-[#F5D38E]/22 text-[#FFFDF7] ring-2 ring-[#F5D38E] shadow-[0_0_20px_rgba(245,211,142,0.5)]'
+                    : 'text-[#E5ECF6] hover:bg-white/[0.08] hover:text-[#FFFDF7]'
+              }`}
+              title="展开 / 合拢 3D 光学仪器爆炸拆解图 (快捷键 E)"
+            >
+              {explodeGuideVisible && (
+                <span className="pointer-events-none absolute -inset-1 rounded-full border border-[#F5D38E]/80 animate-ping opacity-70" />
+              )}
+              <Layers className={`w-3.5 h-3.5 ${isExploded ? 'text-[#060912]' : 'text-[#F5D38E]'}`} />
+              <span className="hidden sm:inline">{isExploded ? '合拢(E)' : '爆炸图(E)'}</span>
+            </button>
+
+            {explodeGuideVisible && (
+              <div
+                onClick={onDismissExplodeGuide}
+                className="absolute left-1/2 -translate-x-1/2 top-full mt-2.5 z-50 w-max max-w-[260px] rounded-xl border border-[#F5D38E]/65 bg-[#070D1D]/96 backdrop-blur-xl px-3 py-2 text-[11px] text-[#FFFDF7] shadow-[0_12px_36px_rgba(0,0,0,0.9),0_0_20px_rgba(245,211,142,0.22)] cursor-pointer"
+              >
+                <div className="absolute -top-1.5 left-1/2 -translate-x-1/2 w-2.5 h-2.5 rotate-45 border-l border-t border-[#F5D38E]/65 bg-[#070D1D]" />
+                <div className="flex items-center gap-1.5 font-semibold text-[#F5D38E]">
+                  <Sparkles className="w-3 h-3 shrink-0" />
+                  <span>3D 仪器结构爆炸图</span>
+                </div>
+                <p className="mt-0.5 text-[10px] text-[#D8D2C5] leading-snug">
+                  点上方「爆炸图(E)」可随时展开或合拢拆解结构
+                </p>
+              </div>
+            )}
+          </div>
 
           <span className="h-3 w-px bg-white/12 hidden sm:block" aria-hidden="true" />
 
@@ -486,6 +492,9 @@ export function OpticsLabOverlay({
           </button>
         </div>
       </header>
+
+      {/* High-Definition Real-Time Optical Phenomenon Viewport for Labs 07-09 */}
+      <LabPhenomenonScope experimentId={experimentId} params={params} />
 
       {/* Hover Reticle Tooltip Badge in 3D Canvas */}
       {hoveredTarget && hoveredTargetScreenPos && !directTuneTarget && (
@@ -631,135 +640,6 @@ export function OpticsLabOverlay({
                 <Download className="w-4 h-4" />
                 <span>立即生成并下载海报 (.png)</span>
               </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* 53 Scientists 3D Lab Directory Modal */}
-      {scientistModalOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-black/75"
-          onClick={() => setScientistModalOpen(false)}
-        >
-          <div
-            className="relative w-full max-w-3xl max-h-[85vh] flex flex-col rounded-xl border border-white/16 bg-[#070B16] text-[#F5F2EB] shadow-[0_24px_80px_rgba(0,0,0,0.92)] overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {/* Modal Header */}
-            <div className="flex items-center justify-between border-b border-white/10 px-6 py-4">
-              <div>
-                <h3 className="font-editorial text-xl font-semibold text-[#FFFDF7]">
-                  53 位光学科学家专属 3D 实验室
-                </h3>
-                <p className="text-xs text-[#A8C4E8] mt-0.5">
-                  全量开放 · 点击任意科学家直达其突破性 3D 光学实验装置与历史预设参数
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setScientistModalOpen(false)}
-                className="text-white/40 hover:text-white transition-colors cursor-pointer p-1.5"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* Search & Era Filter Bar */}
-            <div className="border-b border-white/10 px-6 py-3 bg-white/[0.02] flex flex-wrap items-center justify-between gap-3">
-              <div className="relative flex-1 min-w-[200px]">
-                <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-white/40" />
-                <input
-                  type="text"
-                  value={sciSearch}
-                  onChange={(e) => setSciSearch(e.target.value)}
-                  placeholder="搜索科学家姓名、国家、发现..."
-                  className="w-full rounded-lg border border-white/12 bg-white/[0.04] pl-9 pr-3 py-1.5 text-xs text-[#FFFDF7] placeholder-white/30 focus:border-[#F5D38E] focus:outline-none"
-                />
-              </div>
-
-              <div className="flex items-center gap-1.5 overflow-x-auto">
-                <button
-                  type="button"
-                  onClick={() => setSciBranchFilter('all')}
-                  className={`px-2.5 py-1 rounded-md text-xs transition-colors cursor-pointer whitespace-nowrap ${
-                    sciBranchFilter === 'all'
-                      ? 'bg-[#F5D38E] text-[#060912] font-semibold'
-                      : 'text-[#C8C1B4] hover:bg-white/[0.06]'
-                  }`}
-                >
-                  全部 53 位
-                </button>
-                {OPTICS_ERAS.map((era) => (
-                  <button
-                    key={era.id}
-                    type="button"
-                    onClick={() => setSciBranchFilter(era.id)}
-                    className={`px-2.5 py-1 rounded-md text-xs transition-colors cursor-pointer whitespace-nowrap ${
-                      sciBranchFilter === era.id
-                        ? 'bg-[#F5D38E] text-[#060912] font-semibold'
-                        : 'text-[#C8C1B4] hover:bg-white/[0.06]'
-                    }`}
-                  >
-                    {era.shortLabel}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Scientists Grid List */}
-            <div className="optics-scroll flex-1 overflow-y-auto p-6 grid grid-cols-1 md:grid-cols-2 gap-3">
-              {filteredScientists.map((sci) => {
-                const labInfo = getScientistDedicatedLab(sci);
-                const labCfg = getLabPreset(labInfo.labId);
-                return (
-                  <div
-                    key={sci.id}
-                    className="rounded-xl border border-white/10 bg-white/[0.03] p-3.5 hover:border-[#F5D38E]/50 hover:bg-white/[0.06] transition-all flex flex-col justify-between gap-3 group"
-                  >
-                    <div className="space-y-1">
-                      <div className="flex items-center justify-between text-xs">
-                        <div className="flex items-center gap-1.5">
-                          <span className="font-semibold text-[#FFFDF7] group-hover:text-[#F5D38E] transition-colors">
-                            {sci.name}
-                          </span>
-                          <span className="text-[#9F988C] text-[11px]">
-                            {sci.englishName}
-                          </span>
-                        </div>
-                        <span className="font-numeric text-[11px] text-[#A8C4E8]">
-                          {sci.discoveryYearLabel}
-                        </span>
-                      </div>
-                      <p className="text-xs text-[#D8D2C5] line-clamp-1">
-                        {labInfo.topic}
-                      </p>
-                    </div>
-
-                    <div className="flex items-center justify-between pt-2 border-t border-white/8 text-xs">
-                      <span className="text-[11px] text-[#F5D38E]/80 font-medium">
-                        3D 装置：{labCfg.shortTitle}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setScientistModalOpen(false);
-                          onSelectExperiment(labInfo.labId);
-                          Object.entries(labInfo.paramOverrides).forEach(([k, v]) => {
-                            onChangeParam(k, v);
-                          });
-                        }}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#F5D38E]/16 text-[#F5D38E] hover:bg-[#F5D38E] hover:text-[#060912] font-semibold text-[11px] transition-colors cursor-pointer"
-                      >
-                        <span>进入实验台</span>
-                        <ChevronRight className="w-3 h-3" />
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
             </div>
           </div>
         </div>

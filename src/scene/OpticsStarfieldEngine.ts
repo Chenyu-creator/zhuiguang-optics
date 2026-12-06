@@ -42,6 +42,7 @@ export interface StarfieldEngineCallbacks {
     labExperimentId: LabExperimentId;
     labParams: LabParamValues;
     labInspectorOpen: boolean;
+    labExploded?: boolean;
   };
   sampleAudioEnergy: (elapsed: number) => AudioEnergy;
   onSelectScientist: (id: string) => void;
@@ -1583,6 +1584,7 @@ export class OpticsStarfieldEngine {
         _phenomAnchor,
         false,
       );
+      this.opticsLab3D.setExploded(Boolean(state.labExploded));
       this.opticsLab3D.update(true, state.labExperimentId, state.labParams, elapsed);
 
       if (this.bloomPass) {
@@ -1598,6 +1600,7 @@ export class OpticsStarfieldEngine {
 
     this.applyRenderProfile(false);
     this.syncCameraViewOffset(0, dt, true);
+    this.opticsLab3D.snapExplodeProgress(0);
     this.opticsLab3D.update(false, state.labExperimentId, state.labParams, elapsed);
     this.dustParticles.visible = true;
 
@@ -2306,6 +2309,10 @@ export class OpticsStarfieldEngine {
     e.preventDefault();
     const factor = Math.exp(e.deltaY * 0.0009);
     this.targetZoom = THREE.MathUtils.clamp(this.targetZoom * factor, 0.42, 2.35);
+  }
+
+  public snapLabExplode(amount: number) {
+    this.opticsLab3D.snapExplodeProgress(amount);
   }
 
   public dispose() {

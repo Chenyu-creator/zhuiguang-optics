@@ -1,0 +1,157 @@
+@import "tailwindcss";
+@import "katex/dist/katex.min.css";
+
+@theme {
+  --font-serif: "Noto Serif SC", "Cormorant Garamond", "Songti SC", "STSong", Georgia, serif;
+  --font-sans: "Plus Jakarta Sans", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --color-cosmos: #020409;
+  --color-obsidian: #060912;
+  --color-starlight: #fffdf7;
+  --color-gold: #f5d38e;
+  --color-gold-muted: #c69a50;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: #020409;
+    color: #f5f2eb;
+    font-family: var(--font-sans);
+    overflow: hidden;
+  }
+}
+
+.font-editorial {
+  font-family: var(--font-serif);
+}
+
+.font-numeric {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom sleek dark scrollbar for dossier & directory drawers */
+.optics-scroll::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+.optics-scroll::-webkit-scrollbar-track {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.optics-scroll::-webkit-scrollbar-thumb {
+  background: rgba(245, 211, 142, 0.28);
+  border-radius: 3px;
+}
+
+.optics-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(245, 211, 142, 0.48);
+}
+
+/* Publication-grade KaTeX mathematical formula showcase */
+.optics-katex .katex-display {
+  margin: 0;
+  padding: 0.25rem 0;
+  overflow-x: visible;
+  overflow-y: visible;
+}
+
+.optics-katex .katex {
+  font-size: 1.32rem;
+  line-height: 1.45;
+  color: #fff5d6;
+  text-shadow: 0 0 20px rgba(245, 211, 142, 0.24);
+}
+
+@media (min-width: 640px) {
+  .optics-katex .katex {
+    font-size: 1.5rem;
+  }
+}
+
+.optics-katex-compact .katex-display {
+  padding: 0.1rem 0;
+}
+
+.optics-katex-compact .katex {
+  font-size: 0.86rem;
+  line-height: 1.38;
+}
+
+@media (min-width: 640px) {
+  .optics-katex-compact .katex {
+    font-size: 0.92rem;
+  }
+}
+
+.optics-katex .katex .frac-line {
+  border-bottom-color: rgba(245, 211, 142, 0.78);
+}
+
+.optics-katex .katex .mrel,
+.optics-katex .katex .mbin {
+  color: #f5d38e;
+}
+
+.optics-katex .katex .mop {
+  color: #fde8b4;
+}
+
+/* Subtle text shadow for legibility directly over luminous starfields */
+.star-text-shadow {
+  text-shadow:
+    0 1px 8px rgba(2, 4, 9, 0.95),
+    0 0 22px rgba(2, 4, 9, 0.85);
+}
+
+.gold-title-glow {
+  text-shadow:
+    0 0 28px rgba(245, 211, 142, 0.45),
+    0 2px 14px rgba(2, 4, 9, 0.92);
+}
+
+/* Range slider styling for timeline scrubber & volume */
+input[type="range"].optics-range {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+input[type="range"].optics-range::-webkit-slider-runnable-track {
+  height: 3px;
+  border-radius: 9999px;
+}
+
+input[type="range"].optics-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 9999px;
+  background: #fffdf7;
+  box-shadow: 0 0 10px rgba(245, 211, 142, 0.9);
+  margin-top: -4.5px;
+  transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+input[type="range"].optics-range:hover::-webkit-slider-thumb {
+  transform: scale(1.22);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}

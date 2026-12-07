@@ -3,7 +3,7 @@
   "private": true,
   "version": "1.0.0",
   "type": "module",
-  "description": "追光 · AI 光学交互探索与知乎社区思辨实验室（知乎黑客松 S3 · AI × 知识与探索）",
+  "description": "追光（LightChaser）· 3D 光学交互探索与知乎社区思辨实验室",
   "scripts": {
     "dev": "vite --port=3000 --host=0.0.0.0",
     "dev:api": "tsx server/dev-server.ts",

@@ -30,16 +30,20 @@ export function ScientistDossierModal({
     });
   }, [scientist?.latexFormula]);
 
-  if (!scientist) return null;
+  const dedicatedLab = useMemo(
+    () => (scientist ? getScientistDedicatedLab(scientist) : null),
+    [scientist],
+  );
+
+  if (!scientist || !dedicatedLab) return null;
 
   const currentIndex = OPTICS_SCIENTISTS.findIndex((s) => s.id === scientist.id);
+  const safeIndex = currentIndex >= 0 ? currentIndex : 0;
   const prevSci =
-    OPTICS_SCIENTISTS[(currentIndex - 1 + OPTICS_SCIENTISTS.length) % OPTICS_SCIENTISTS.length];
-  const nextSci = OPTICS_SCIENTISTS[(currentIndex + 1) % OPTICS_SCIENTISTS.length];
+    OPTICS_SCIENTISTS[(safeIndex - 1 + OPTICS_SCIENTISTS.length) % OPTICS_SCIENTISTS.length];
+  const nextSci = OPTICS_SCIENTISTS[(safeIndex + 1) % OPTICS_SCIENTISTS.length];
 
   const accentHex = scientist.spectralAccent ?? '#F5D38E';
-
-  const dedicatedLab = useMemo(() => getScientistDedicatedLab(scientist), [scientist]);
   const labConfig = LAB_EXPERIMENT_CONFIGS[dedicatedLab.labId];
 
   return (
@@ -119,8 +123,12 @@ export function ScientistDossierModal({
               <div className="space-y-1 min-w-0">
                 <div className="flex items-center gap-2">
                   <span className="text-[10px] tracking-[0.16em] uppercase text-[#F5D38E] font-medium">3D 专属光学实验台</span>
-                  <span className="text-white/40">·</span>
-                  <span className="text-xs text-[#FFFDF7] font-medium truncate">{labConfig.title}</span>
+                  {labConfig && (
+                    <>
+                      <span className="text-white/40">·</span>
+                      <span className="text-xs text-[#FFFDF7] font-medium truncate">{labConfig.title}</span>
+                    </>
+                  )}
                 </div>
                 <p className="text-xs text-[#E5DFD3] line-clamp-1">{dedicatedLab.topic}</p>
               </div>

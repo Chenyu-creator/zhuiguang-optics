@@ -397,9 +397,9 @@ export function OpticsLabOverlay({
             {explodeGuideVisible && (
               <div
                 onClick={onDismissExplodeGuide}
-                className="absolute left-1/2 -translate-x-1/2 top-full mt-2.5 z-50 w-max max-w-[260px] rounded-xl border border-[#F5D38E]/65 bg-[#070D1D]/96 backdrop-blur-xl px-3 py-2 text-[11px] text-[#FFFDF7] shadow-[0_12px_36px_rgba(0,0,0,0.9),0_0_20px_rgba(245,211,142,0.22)] cursor-pointer"
+                className="absolute right-0 top-full mt-2.5 z-50 w-max max-w-[260px] rounded-xl border border-[#F5D38E]/65 bg-[#070D1D]/96 backdrop-blur-xl px-3 py-2 text-[11px] text-[#FFFDF7] shadow-[0_12px_36px_rgba(0,0,0,0.9),0_0_20px_rgba(245,211,142,0.22)] cursor-pointer"
               >
-                <div className="absolute -top-1.5 left-1/2 -translate-x-1/2 w-2.5 h-2.5 rotate-45 border-l border-t border-[#F5D38E]/65 bg-[#070D1D]" />
+                <div className="absolute -top-1.5 right-6 w-2.5 h-2.5 rotate-45 border-l border-t border-[#F5D38E]/65 bg-[#070D1D]" />
                 <div className="flex items-center gap-1.5 font-semibold text-[#F5D38E]">
                   <Sparkles className="w-3 h-3 shrink-0" />
                   <span>3D 仪器结构爆炸图</span>

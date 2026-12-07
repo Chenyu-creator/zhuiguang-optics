@@ -29,7 +29,7 @@ export function IntroCurtain({
         </p>
 
         <h1 className="font-editorial text-4xl sm:text-6xl font-semibold tracking-[0.16em] text-[#FFFDF7] gold-title-glow text-balance">
-          追光 · Chasing Light
+          追光 · LightChaser
         </h1>
 
         <div className="mx-auto h-[1px] w-20 bg-[#F5D38E]/60" />

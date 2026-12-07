@@ -123,7 +123,7 @@ export function exportOpticsPosterPng({
   ctx.fillStyle = '#F5D38E';
   ctx.font = `500 20px ${sansFont}`;
   ctx.textAlign = 'left';
-  ctx.fillText('追光 · Chasing Light  ·  3D 交互光学实验台', pad + 34, pad + 48);
+  ctx.fillText('追光 · LightChaser  ·  3D 交互光学实验台', pad + 34, pad + 48);
 
   ctx.fillStyle = 'rgba(245, 211, 142, 0.45)';
   ctx.fillRect(pad + 34, pad + 62, 136, 1.5);
@@ -204,7 +204,7 @@ export function exportOpticsPosterPng({
     ctx.textAlign = 'right';
     ctx.fillStyle = 'rgba(245, 211, 142, 0.36)';
     ctx.font = `500 18px ${sansFont}`;
-    ctx.fillText('追光 · Chasing Light', W - pad - 36, pad + 82);
+    ctx.fillText('追光 · LightChaser', W - pad - 36, pad + 82);
     ctx.restore();
   }
 

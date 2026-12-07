@@ -1,8 +1,7 @@
 import { useMemo } from 'react';
 import katex from 'katex';
-import { X, ChevronLeft, ChevronRight, PlayCircle, Orbit, FlaskConical } from 'lucide-react';
-import { OPTICS_SCIENTISTS, getScientistDedicatedLab, type OpticsScientist } from '../data/opticsScientists';
-import { LAB_EXPERIMENT_CONFIGS } from '../data/opticsLabPresets';
+import { X, ChevronLeft, ChevronRight, PlayCircle, Orbit } from 'lucide-react';
+import { OPTICS_SCIENTISTS, type OpticsScientist } from '../data/opticsScientists';
 
 interface ScientistDossierModalProps {
   scientist: OpticsScientist | null;
@@ -10,7 +9,6 @@ interface ScientistDossierModalProps {
   onSelectScientist: (id: string) => void;
   onJumpToMoment: (scientist: OpticsScientist) => void;
   onInspectFootprint: (scientist: OpticsScientist) => void;
-  onOpenDedicatedLab?: (scientist: OpticsScientist) => void;
 }
 
 export function ScientistDossierModal({
@@ -19,7 +17,6 @@ export function ScientistDossierModal({
   onSelectScientist,
   onJumpToMoment,
   onInspectFootprint,
-  onOpenDedicatedLab,
 }: ScientistDossierModalProps) {
   const renderedFormulaHtml = useMemo(() => {
     if (!scientist?.latexFormula) return null;
@@ -30,12 +27,7 @@ export function ScientistDossierModal({
     });
   }, [scientist?.latexFormula]);
 
-  const dedicatedLab = useMemo(
-    () => (scientist ? getScientistDedicatedLab(scientist) : null),
-    [scientist],
-  );
-
-  if (!scientist || !dedicatedLab) return null;
+  if (!scientist) return null;
 
   const currentIndex = OPTICS_SCIENTISTS.findIndex((s) => s.id === scientist.id);
   const safeIndex = currentIndex >= 0 ? currentIndex : 0;
@@ -44,7 +36,6 @@ export function ScientistDossierModal({
   const nextSci = OPTICS_SCIENTISTS[(safeIndex + 1) % OPTICS_SCIENTISTS.length];
 
   const accentHex = scientist.spectralAccent ?? '#F5D38E';
-  const labConfig = LAB_EXPERIMENT_CONFIGS[dedicatedLab.labId];
 
   return (
     <div
@@ -117,35 +108,6 @@ export function ScientistDossierModal({
 
         {/* Scrollable Concrete Achievements Body */}
         <div className="optics-scroll flex-1 overflow-y-auto px-6 py-5 space-y-6">
-          {/* Dedicated 3D Optics Lab Action Card */}
-          {onOpenDedicatedLab && (
-            <div className="rounded-xl border border-[#F5D38E]/40 bg-gradient-to-r from-[#F5D38E]/16 via-[#F5D38E]/06 to-transparent p-4 flex items-center justify-between gap-4">
-              <div className="space-y-1 min-w-0">
-                <div className="flex items-center gap-2">
-                  <span className="text-[10px] tracking-[0.16em] uppercase text-[#F5D38E] font-medium">3D 专属光学实验台</span>
-                  {labConfig && (
-                    <>
-                      <span className="text-white/40">·</span>
-                      <span className="text-xs text-[#FFFDF7] font-medium truncate">{labConfig.title}</span>
-                    </>
-                  )}
-                </div>
-                <p className="text-xs text-[#E5DFD3] line-clamp-1">{dedicatedLab.topic}</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  onOpenDedicatedLab(scientist);
-                }}
-                className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#F5D38E] text-[#060912] font-semibold text-xs hover:bg-[#FCE3AE] shadow-[0_0_20px_rgba(245,211,142,0.35)] transition-all cursor-pointer"
-              >
-                <FlaskConical className="w-3.5 h-3.5" />
-                <span>进入 3D 实验室</span>
-              </button>
-            </div>
-          )}
-
           {/* Core Breakthrough */}
           <section className="space-y-1.5">
             <h3 className="text-xs font-medium tracking-[0.14em] text-[#F5D38E]">

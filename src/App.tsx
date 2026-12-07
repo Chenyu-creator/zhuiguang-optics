@@ -4,7 +4,6 @@ import {
   OPTICS_SCIENTISTS,
   getActiveCue,
   getScientistById,
-  getScientistDedicatedLab,
   type OpticsScientist,
 } from './data/opticsScientists';
 import { BgmEngine } from './audio/bgmEngine';
@@ -745,21 +744,6 @@ export default function App() {
         }}
         onJumpToMoment={handleJumpToMoment}
         onInspectFootprint={handleInspectFootprint}
-        onOpenDedicatedLab={(sci) => {
-          const labInfo = getScientistDedicatedLab(sci);
-          setLabExperimentId(labInfo.labId);
-          setLabParamsByExp((prev) => ({
-            ...prev,
-            [labInfo.labId]: {
-              ...prev[labInfo.labId],
-              ...labInfo.paramOverrides,
-            },
-          }));
-          setIsLabMode(true);
-          setIsLabInspectorOpen(typeof window !== 'undefined' ? window.innerWidth >= 1024 : true);
-          setDirectTuneTarget(null);
-          engineRef.current?.resetOrbitView();
-        }}
       />
 
       {/* Searchable & Era-Filterable Scientist Directory */}

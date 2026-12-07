@@ -66,3 +66,19 @@ ZHIHU_ZHIDA_MODEL=zhida-fast-1p5
   - `POST /api/ai/explore`：AI 追光导师实时推理 + 3D 实验台操控指令 + 知乎检索 UTM 溯源
   - `POST /api/zhihu/insights`：拉取当前实验的知乎站内与全网高赞思辨参考
   - `POST /api/ai/learning-path`：生成个性化 3D 光学探索路线
+
+---
+
+## 四、开源依赖与原创开发说明
+
+### 1. 使用的开源基础库（均为标准开源生态组件）
+- **WebGL 与 3D 渲染基础**：`three`（MIT License）
+- **前端框架与动效图标**：`react` / `react-dom`、`vite`、`tailwindcss`、`lucide-react`、`motion`（MIT License）
+- **物理公式排版**：`katex`（MIT License）
+- **后端 HTTP 服务**：`express`、`dotenv`、`tsx`（MIT License）
+
+### 2. 项目核心原创开发内容
+- **3D 精密物理光学建模与自定义着色器**（`src/scene/OpticsLab3D.ts`、`src/data/opticsLabPresets.ts`）：完全原创实现 9 套严格遵守客观物理方程的 3D 光学实验台（含柯西色散两界面精确追迹、光电效应阈值与遏止电压电子折返、迈克尔逊海丁格等倾环、光纤菲涅尔折射漏光与倏逝波、牛顿环半波损失与白光光谱积分、肥皂泡自定义 GLSL 随角异色与牛顿黑膜着色器、复式显微镜离焦弥散与阿贝衍射极限模拟）以及全 9 实验 **3D 机械爆炸拆解图引擎**与 **3D 器件 Raycaster 点击直调交互**。
+- **全 9 实验高分辨 2D 实时光学现象观察窗**（`src/components/LabPhenomenonScope.tsx`）：原创编写 9 套与 3D 参数严格联动的实时 Canvas 光学仪器示波/目镜视图（光谱屏与偏向角曲线、$I(y)$ 条纹分布、$I\text{–}U$ 伏安曲线、海丁格圆屏、接收锥与菲涅尔反射率、三能级反转与阈值曲线、牛顿环毫米分划俯视屏、肥皂泡微距薄膜直视窗、显微镜 USAF 三级阿贝分辨双线靶）。
+- **知乎开放平台三大 API 深度集成与 AI 对话调参后端**（`server/zhihuClient.ts`、`server/aiExplorer.ts`、`server/dev-server.ts`、`src/services/aiMentorService.ts`）：原创设计前后端分离代理架构，集成知乎站内搜索、全网搜索与知乎直答大模型，实现自然语言问答 → 结构化 KaTeX 物理推导 → 一键驱动 3D 实验台参数与 A/B 对照组验证 + 知乎官方 UTM 溯源闭环。
+- **光学史星河视听系统**（`src/scene/OpticsStarfieldEngine.ts`、`src/data/opticsScientists.ts`）：原创梳理并构建公元前 400 年至 2023 年 53 位光学科学家 3D 星轨场景与互动档案。

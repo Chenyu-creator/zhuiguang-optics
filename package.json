@@ -8,7 +8,9 @@
     "dev": "vite --port=3000 --host=0.0.0.0",
     "dev:api": "tsx server/dev-server.ts",
     "start": "tsx server/dev-server.ts",
+    "start:prod": "node dist-server/server.mjs",
     "build": "vite build",
+    "build:server": "esbuild server/dev-server.ts --bundle --platform=node --format=esm --packages=external --outfile=dist-server/server.mjs",
     "preview": "vite preview",
     "lint": "tsc --noEmit"
   },

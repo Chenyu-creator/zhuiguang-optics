@@ -114,6 +114,6 @@ if (fs.existsSync(distDir)) {
 app.listen(port, '0.0.0.0', () => {
   const status = getAiHealthStatus();
   console.log(
-    `[追光] Server listening on http://127.0.0.1:${port} | mode=${status.activeMode} | gemini=${status.geminiConfigured} | zhihu=${status.zhihuConfigured}`,
+    `[追光] Server listening on http://0.0.0.0:${port} | mode=${status.activeMode} | gemini=${status.geminiConfigured} | zhihu=${status.zhihuConfigured}`,
   );
 });
